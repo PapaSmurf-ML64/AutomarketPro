@@ -22,6 +22,7 @@ namespace AutomarketPro.Automation
                 bool result = false;
                 await Plugin.Framework.RunOnFrameworkThread(() =>
                 {
+                    if (Plugin.IsDisposing) return; // plugin unloading: don't touch the game
                     try
                     {
                         result = action();
@@ -52,6 +53,7 @@ namespace AutomarketPro.Automation
                 T result = fallback;
                 await Plugin.Framework.RunOnFrameworkThread(() =>
                 {
+                    if (Plugin.IsDisposing) return; // plugin unloading: don't touch the game
                     try
                     {
                         result = func();
@@ -77,6 +79,8 @@ namespace AutomarketPro.Automation
         /// </summary>
         protected T RunOnFrameworkThreadSync<T>(Func<T> func, T fallback)
         {
+            if (Plugin.IsDisposing)
+                return fallback;
             try
             {
                 if (Plugin.Framework.IsInFrameworkUpdateThread)
@@ -152,6 +156,7 @@ namespace AutomarketPro.Automation
             {
                 await Plugin.Framework.RunOnFrameworkThread(() =>
                 {
+                    if (Plugin.IsDisposing) return; // plugin unloading: don't touch the game
                     try
                     {
                         action();

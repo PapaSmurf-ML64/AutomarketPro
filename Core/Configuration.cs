@@ -82,6 +82,9 @@ namespace AutomarketPro.Core
             AutoRepriceMinDelayMinutes = 1;
             AutoRepriceMaxDelayMinutes = 5;
             DebugLogsEnabled = false;
+            ClearReturnToRetainerInventory = false;
+            ClearExcludedRetainers.Clear();
+            // IgnoredItemIds is deliberately kept: it's the user's item list, not a setting
         }
     }
 }

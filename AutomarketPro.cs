@@ -127,8 +127,8 @@ namespace AutomarketPro
         {
             try
             {
-                // Validate input
-                if (string.IsNullOrEmpty(message))
+                // Validate input (and stay quiet while unloading)
+                if (IsDisposing || string.IsNullOrEmpty(message))
                 {
                     return;
                 }
@@ -203,6 +203,12 @@ namespace AutomarketPro
         [PluginService] public IPluginLog PluginLog { get; private set; } = null!;
         
         public Configuration Configuration { get; private set; } = null!;
+        
+        /// <summary>
+        /// Set at the start of Dispose. Background work still unwinding checks this before touching game
+        /// memory or ECommons, which may already be torn down.
+        /// </summary>
+        public volatile bool IsDisposing;
         private WindowSystem WindowSystem = new("AutoMarketPro");
         public MainWindow MainWindow { get; private set; } = null!;
         private MarketScanner Scanner { get; set; } = null!;
@@ -254,8 +260,6 @@ namespace AutomarketPro
             {
                 return;
             }
-            
-            Framework.Update += Tick;
             
             try
             {
@@ -313,6 +317,12 @@ namespace AutomarketPro
                 {
                 }
                 
+                // Register the per-frame handler only once initialization has fully succeeded.
+                // (It used to be added before the try, so a failed attempt retried next frame and
+                // added it again - each Talk dialog then got clicked several times.)
+                Framework.Update -= Tick;
+                Framework.Update += Tick;
+                
                 _initialized = true;
             }
             catch (Exception ex)
@@ -353,7 +363,13 @@ namespace AutomarketPro
         
         public void Dispose()
         {
-            ECommonsMain.Dispose();
+            // 1. Stop new work and cancel running work first, while every service is still alive.
+            //    We don't wait for cycles to finish: Dispose usually runs on the framework thread, which
+            //    those cycles need in order to progress. Instead their framework-thread steps check
+            //    IsDisposing and do nothing.
+            IsDisposing = true;
+            Automation?.Dispose();
+            Scanner?.Dispose();
             
             if (Framework != null)
             {
@@ -377,9 +393,10 @@ namespace AutomarketPro
                     _commandManager.RemoveHandler(CommandName);
             }
             
-            Automation?.Dispose();
-            Scanner?.Dispose();
             MainWindow?.Dispose();
+            
+            // 2. ECommons last: the steps above (and any in-flight framework callbacks) may still use it.
+            ECommonsMain.Dispose();
         }
         
         private void OnCommand(string command, string args)

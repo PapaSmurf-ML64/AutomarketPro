@@ -21,7 +21,9 @@ namespace AutomarketPro.Services
         // list and swaps the reference in when done, so the UI (framework thread) can enumerate
         // this safely while a background scan is running.
         private volatile IReadOnlyList<ScannedItem> ScannedItems = Array.Empty<ScannedItem>();
-        private bool IsScanning = false;
+        // 0 = idle, 1 = a scan owns the scanner. Claimed atomically so two clicks can't both start.
+        private int scanState = 0;
+        private bool IsScanning => Volatile.Read(ref scanState) == 1;
         private CancellationTokenSource? CancelToken;
         private string? CachedWorldName = null;
         // Data center of the current world, read from the game's World sheet (not a hard-coded table)
@@ -93,14 +95,19 @@ namespace AutomarketPro.Services
         
         public async Task<bool> StartScanning()
         {
+            // Claim the scanner. Only the owner may reset state in finally - a rejected second call
+            // must not clear the flag or dispose the running scan's token.
+            if (Interlocked.CompareExchange(ref scanState, 1, 0) != 0)
+            {
+                LogWarning("[AutoMarket] [SCAN] Already scanning! Please wait for current scan to finish.");
+                return false;
+            }
+            
+            var cts = new CancellationTokenSource();
+            CancelToken = cts;
             try
             {
-                if (IsScanning)
-                {
-                    LogWarning("[AutoMarket] [SCAN] Already scanning! Please wait for current scan to finish.");
-                    return false;
-                }
-                
+
                 if (Plugin.DataManager == null)
                 {
                     LogError("[AutoMarket] [SCAN] DataManager is null");
@@ -127,7 +134,10 @@ namespace AutomarketPro.Services
                 
                 // Refresh every scan so data center travel / world visits are picked up.
                 // Reads the local player object - must happen on the framework thread.
-                await Plugin.Framework.RunOnFrameworkThread(CacheWorldName);
+                await Plugin.Framework.RunOnFrameworkThread(() =>
+                {
+                    if (!Plugin.IsDisposing) CacheWorldName();
+                });
                 
                 if (string.IsNullOrEmpty(CachedWorldName) || string.IsNullOrEmpty(CachedDataCenterName))
                 {
@@ -137,10 +147,8 @@ namespace AutomarketPro.Services
                     return false;
                 }
                 
-                IsScanning = true;
                 ScannedItems = Array.Empty<ScannedItem>();
                 var workingItems = new List<ScannedItem>();
-                CancelToken = new CancellationTokenSource();
                 
                 // Reset data center price cache on every scan
                 DataCenterPriceCache.Clear();
@@ -149,12 +157,13 @@ namespace AutomarketPro.Services
                 Plugin.PrintChat("[AutoMarket] Scanning inventory started...");
                 
                 // Small delay before first scan to let game fully initialize (prevents crashes on first use)
-                await Task.Delay(550, CancelToken.Token);
+                await Task.Delay(550, cts.Token);
                 
                 // Run inventory scan on framework thread to avoid race conditions with UI rendering
                 // This is critical - accessing unsafe memory from background threads can cause crashes
                 await Plugin.Framework.RunOnFrameworkThread(() =>
                 {
+                    if (Plugin.IsDisposing) return;
                     try
                     {
                         ScanInventory(workingItems);
@@ -172,7 +181,11 @@ namespace AutomarketPro.Services
                     return true;
                 }
                 
-                await FetchMarketPrices(workingItems, CancelToken.Token);
+                await FetchMarketPrices(workingItems, cts.Token);
+                
+                // A cancelled scan leaves items unpriced (market price 0), which would look unprofitable
+                // and get vendored. Never publish partial results.
+                cts.Token.ThrowIfCancellationRequested();
                 
                 // Publish the finished, sorted results in a single reference swap
                 ScannedItems = EvaluateProfitability(workingItems);
@@ -186,6 +199,7 @@ namespace AutomarketPro.Services
             }
             catch (OperationCanceledException)
             {
+                Plugin.PrintChat("[AutoMarket] Scan stopped.");
                 return false;
             }
             catch (Exception ex)
@@ -195,16 +209,21 @@ namespace AutomarketPro.Services
             }
             finally
             {
-                IsScanning = false;
-                CancelToken?.Dispose();
-                CancelToken = null;
+                if (ReferenceEquals(CancelToken, cts))
+                    CancelToken = null;
+                cts.Dispose();
+                Volatile.Write(ref scanState, 0);
             }
         }
         
+        /// <summary>
+        /// Requests cancellation. The scan stays "running" until it has unwound, so a new scan
+        /// can't start on top of it.
+        /// </summary>
         public void StopScanning()
         {
-            CancelToken?.Cancel();
-            IsScanning = false;
+            try { CancelToken?.Cancel(); }
+            catch (ObjectDisposedException) { }
         }
         
         /// <summary>
@@ -503,7 +522,7 @@ namespace AutomarketPro.Services
         
         public void Dispose()
         {
-            CancelToken?.Cancel();
+            StopScanning();
             HttpClient?.Dispose();
         }
     }

@@ -237,7 +237,7 @@ namespace AutomarketPro.UI
             Size = new Vector2(800, 600);
             SizeCondition = Dalamud.Bindings.ImGui.ImGuiCond.FirstUseEver;
             
-            Automation.StatusUpdate += (status) => AutomationStatus = string.IsNullOrEmpty(status) ? "Ready" : status;
+            Automation.StatusUpdate += OnStatusUpdate;
             
             SizeConstraints = new WindowSizeConstraints
             {
@@ -246,12 +246,20 @@ namespace AutomarketPro.UI
             };
         }
         
+        // The DLL is stamped with the manifest's AssemblyVersion at build time
+        private static readonly string VersionLabel =
+            typeof(MainWindow).Assembly.GetName().Version is { } v ? $"v{v.Major}.{v.Minor}.{v.Build}" : "";
+
+        private void OnStatusUpdate(string status) => AutomationStatus = string.IsNullOrEmpty(status) ? "Ready" : status;
+
         public override void Draw()
         {
+            FlushSettingsIfQuiet();
+
             // Step 1: Basic header (working)
             ImGui.TextUnformatted("AutoMarket Pro - Automated Market Board & Vendor Sales");
             ImGui.SameLine();
-            ImGui.TextColored(new Vector4(0.5f, 0.5f, 0.5f, 1), "v1.0");
+            ImGui.TextColored(new Vector4(0.5f, 0.5f, 0.5f, 1), VersionLabel);
             ImGui.Separator();
             
             // Step 2: Restore DrawControlBar (with try-catch for safety)
@@ -362,8 +370,8 @@ namespace AutomarketPro.UI
                     return;
                 }
                 
-                // Quick action buttons
-                if (!Automation.Running)
+                // Quick action buttons (Stop is shown during a standalone scan too)
+                if (!Automation.Running && !Scanner.Scanning)
                 {
                     if (ImGui.Button("[>] Start Full Cycle", new Vector2(130, 25)))
                     {
@@ -414,34 +422,15 @@ namespace AutomarketPro.UI
                         Scanner.StopScanning();
                     }
                     
-                    ImGui.SameLine();
-                    if (ImGui.Button(Automation.Paused ? "[>] Resume" : "[||] Pause", new Vector2(90, 25)))
+                    if (Automation.Running)
                     {
-                        Automation.PauseAutomation();
-                    }
-                    if (ImGui.IsItemHovered())
-                        ImGui.SetTooltip("Pauses at the next safe point (between items or retainers)");
-                    
-                    ImGui.SameLine();
-                    if (ImGui.Button("[S] Scan Only", new Vector2(100, 25)))
-                    {
-                        // Log button click immediately
-                        Log("[AutoMarket] [SCAN] Button clicked - starting scan...");
-                        
-                        // Run scan in background - catch and log any errors
-                        _ = Task.Run(async () =>
+                        ImGui.SameLine();
+                        if (ImGui.Button(Automation.Paused ? "[>] Resume" : "[||] Pause", new Vector2(90, 25)))
                         {
-                            try
-                            {
-                                Log("[AutoMarket] [SCAN] Task.Run lambda started");
-                                var result = await Scanner.StartScanning();
-                                Log($"[AutoMarket] [SCAN] StartScanning() returned: {result}");
-                            }
-                            catch (Exception ex)
-                            {
-                                LogError("[AutoMarket] Scan button error", ex);
-                            }
-                        });
+                            Automation.PauseAutomation();
+                        }
+                        if (ImGui.IsItemHovered())
+                            ImGui.SetTooltip("Pauses at the next safe point (between items or retainers)");
                     }
                 }
             
@@ -662,6 +651,47 @@ namespace AutomarketPro.UI
             }
         }
         
+        // Settings auto-save: changes are detected by comparing a snapshot of the config each frame,
+        // and written after a short quiet period so dragging a slider doesn't save every frame.
+        private string? settingsSnapshot;
+        private DateTime settingsChangedAt;
+        private bool settingsDirty;
+        private const double SettingsSaveDelaySeconds = 0.75;
+
+        private void TrackSettingsChanges()
+        {
+            var snapshot = Newtonsoft.Json.JsonConvert.SerializeObject(Plugin.Configuration);
+            if (settingsSnapshot != null && snapshot != settingsSnapshot)
+            {
+                settingsDirty = true;
+                settingsChangedAt = DateTime.Now;
+            }
+            settingsSnapshot = snapshot;
+
+            FlushSettingsIfQuiet();
+        }
+
+        // Called from Draw() as well, so a pending save still happens after switching tabs
+        private void FlushSettingsIfQuiet()
+        {
+            if (settingsDirty && (DateTime.Now - settingsChangedAt).TotalSeconds >= SettingsSaveDelaySeconds)
+                SaveSettingsNow();
+        }
+
+        private void SaveSettingsNow()
+        {
+            if (!settingsDirty) return;
+            Plugin.Configuration.Save();
+            settingsDirty = false;
+            Log("[AutoMarket] Settings saved");
+        }
+
+        public override void OnClose()
+        {
+            SaveSettingsNow();
+            base.OnClose();
+        }
+
         private void DrawSettingsTab()
         {
             try
@@ -697,7 +727,7 @@ namespace AutomarketPro.UI
                     if (ImGui.Checkbox("Data Center Scan", ref dataCenterScan))
                         config.DataCenterScan = dataCenterScan;
                     if (ImGui.IsItemHovered())
-                        ImGui.SetTooltip("When enabled, scans the entire data center for lowest prices instead of just your world");
+                        ImGui.SetTooltip("Prices against the lowest listing anywhere on your data center instead of just your world.\nItems are still listed on your home world, so this undercuts cross-world sellers too.");
 
                     var manageListedItems = config.ManageListedItems;
                     if (ImGui.Checkbox("Manage Listed Items", ref manageListedItems))
@@ -854,18 +884,17 @@ namespace AutomarketPro.UI
 
                     ImGui.Separator();
 
-                    if (ImGui.Button("Save Settings", new Vector2(120, 30)))
-                    {
-                        config.Save();
-                        Log("[AutoMarket] Settings saved!");
-                    }
-
-                    ImGui.SameLine();
                     if (ImGui.Button("Reset to Defaults", new Vector2(140, 30)))
                     {
                         config.ResetToDefaults();
                         config.Save();
                     }
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip("Resets every setting on this tab. Your Ignore list is kept.");
+                    ImGui.SameLine();
+                    ImGui.TextColored(new Vector4(0.6f, 0.6f, 0.6f, 1), settingsDirty ? "Saving..." : "Settings save automatically");
+
+                    TrackSettingsChanges();
 
                     ImGui.EndChild();
                     ImGui.Spacing();
@@ -885,6 +914,7 @@ namespace AutomarketPro.UI
             public string ItemName { get; set; } = "";
             public bool IsHQ { get; set; }
             public int Quantity { get; set; }
+            public bool VendorOnly { get; set; }
         }
         
         /// <summary>
@@ -957,8 +987,9 @@ namespace AutomarketPro.UI
                             var itemRow = itemSheet.GetRow(slot->ItemId);
                             if (itemRow.RowId == 0) continue;
                             
-                            // Only include tradeable items
-                            if (itemRow.IsUntradable || itemRow.ItemSearchCategory.RowId == 0) continue;
+                            // Match the scan: every tradable item, including vendor-only ones the market
+                            // board won't take (the scan vendors those, so they must be ignorable too)
+                            if (itemRow.IsUntradable) continue;
                             
                             // Note: We show all items in the ignore tab, even if they're already ignored
                             // This allows users to uncheck items to remove them from ignore list
@@ -974,7 +1005,8 @@ namespace AutomarketPro.UI
                                     ItemId = itemId,
                                     ItemName = itemRow.Name.ToString(),
                                     IsHQ = isHQ,
-                                    Quantity = slot->Quantity
+                                    Quantity = slot->Quantity,
+                                    VendorOnly = itemRow.ItemSearchCategory.RowId == 0
                                 };
                             }
                             else
@@ -1144,6 +1176,13 @@ namespace AutomarketPro.UI
                         
                         ImGui.TableSetColumnIndex(1);
                         SafeText(item.ItemName);
+                        if (item.VendorOnly)
+                        {
+                            ImGui.SameLine();
+                            ImGui.TextColored(new Vector4(1, 0.5f, 0, 1), "(vendor only)");
+                            if (ImGui.IsItemHovered())
+                                ImGui.SetTooltip("Can't be listed on the market board - automation will vendor it unless ignored");
+                        }
                         
                         ImGui.TableSetColumnIndex(2);
                         if (item.IsHQ)
@@ -1165,7 +1204,8 @@ namespace AutomarketPro.UI
         
         public void Dispose()
         {
-            Automation.StatusUpdate -= (status) => AutomationStatus = status;
+            SaveSettingsNow();
+            Automation.StatusUpdate -= OnStatusUpdate;
         }
     }
 }
