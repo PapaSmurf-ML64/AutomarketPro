@@ -16,7 +16,7 @@ namespace AutomarketPro.Services
         private readonly ItemListing ItemListing;
         
         private bool IsRunning = false;
-        private bool IsPaused = false;
+        private volatile bool IsPaused = false;
         private CancellationTokenSource? AutomationToken;
         private RunSummary LastRunSummary = new();
         
@@ -41,6 +41,9 @@ namespace AutomarketPro.Services
             
             // Set up callback for checking retainer listing count (used during batching)
             ItemListing.GetRetainerListingCount = (index) => RetainerInteraction.GetRetainerMarketItemCount(index);
+            
+            // Lets per-listing loops (reprice, clear) honour Pause between items
+            ItemListing.WaitIfPaused = WaitWhilePausedAsync;
         }
         
         // Helper methods for logging
@@ -189,6 +192,7 @@ namespace AutomarketPro.Services
             
             for (int retainerIndex = 0; retainerIndex < retainerCount && !token.IsCancellationRequested; retainerIndex++)
             {
+                await WaitWhilePausedAsync(token);
                 if (profitableQueue.Count == 0 && unprofitableQueue.Count == 0)
                     break;
                 
@@ -312,10 +316,7 @@ namespace AutomarketPro.Services
                 }
                 
                 // Check for pause
-                while (IsPaused && !token.IsCancellationRequested)
-                {
-                    await Task.Delay(66);
-                }
+                await WaitWhilePausedAsync(token);
             }
             
             // Process unprofitable items (vendor them)
@@ -346,10 +347,7 @@ namespace AutomarketPro.Services
                 await Task.Delay(Plugin.Configuration.ActionDelay, token);
                 
                 // Check for pause
-                while (IsPaused && !token.IsCancellationRequested)
-                {
-                    await Task.Delay(66);
-                }
+                await WaitWhilePausedAsync(token);
             }
             
             // Close retainer windows if we have more items for next retainer OR if retainer is full
@@ -398,6 +396,7 @@ namespace AutomarketPro.Services
 
                     for (int retainerIndex = 0; retainerIndex < retainerCount && !cts.Token.IsCancellationRequested; retainerIndex++)
                     {
+                        await WaitWhilePausedAsync(cts.Token);
                         StatusUpdate?.Invoke($"Repricing Retainer {retainerIndex + 1}...");
                         Log($"[AutoMarket] Opening Retainer {retainerIndex + 1} for reprice");
 
@@ -449,6 +448,7 @@ namespace AutomarketPro.Services
 
                         for (int remaining = totalSeconds; remaining > 0 && !cts.Token.IsCancellationRequested; remaining--)
                         {
+                            await WaitWhilePausedAsync(cts.Token); // countdown freezes while paused
                             int mins = remaining / 60;
                             int secs = remaining % 60;
                             StatusUpdate?.Invoke($"Next reprice in {mins}m {secs:D2}s...");
@@ -511,6 +511,8 @@ namespace AutomarketPro.Services
 
                 for (int retainerIndex = 0; retainerIndex < retainerCount && !cts.Token.IsCancellationRequested; retainerIndex++)
                 {
+                    await WaitWhilePausedAsync(cts.Token);
+                    
                     // Opt-out: skip retainers the user has explicitly excluded
                     if (config.ClearExcludedRetainers.Contains(retainerIndex)) continue;
 
@@ -593,8 +595,26 @@ namespace AutomarketPro.Services
         
         public void PauseAutomation()
         {
+            if (!IsRunning)
+            {
+                IsPaused = false;
+                return;
+            }
             IsPaused = !IsPaused;
             StatusUpdate?.Invoke(IsPaused ? "Automation paused" : "Automation resumed");
+        }
+        
+        /// <summary>
+        /// Blocks while paused. Called only at safe points (between retainers / items), never mid-dialog.
+        /// Returns immediately on cancellation so Stop always works while paused.
+        /// </summary>
+        private async Task WaitWhilePausedAsync(CancellationToken token)
+        {
+            while (IsPaused && !token.IsCancellationRequested)
+            {
+                try { await Task.Delay(100, token); }
+                catch (OperationCanceledException) { return; }
+            }
         }
         
         public RunSummary GetLastRunSummary() => LastRunSummary;

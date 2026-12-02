@@ -25,6 +25,9 @@ namespace AutomarketPro.Automation
         // Callback to check retainer listing count (set by RetainerAutomation)
         public Func<int, int>? GetRetainerListingCount { get; set; }
 
+        // Pause hook (set by RetainerAutomation). Awaited between listings so Pause works in reprice and clear.
+        public Func<CancellationToken, Task>? WaitIfPaused { get; set; }
+
         // Tracks listings made this retainer session. Set to the retainer's initial listing count
         // by RetainerAutomation before listing begins, then incremented per successful batch here.
         // Game memory (MarketItemCount) does not update mid-session, so we must track locally.
@@ -2111,6 +2114,7 @@ namespace AutomarketPro.Automation
                 // Process each listed item
                 for (int i = 0; i < listedItems.Count && !token.IsCancellationRequested; i++)
                 {
+                    if (WaitIfPaused != null) await WaitIfPaused(token);
                     var listedItem = listedItems[i];
                     
                     Log?.Invoke($"[AutoMarket] Processing listed item {i + 1}/{listedItems.Count} (slot {i})");
@@ -2448,6 +2452,7 @@ namespace AutomarketPro.Automation
 
             for (int i = 0; i < totalToWithdraw && !token.IsCancellationRequested; i++)
             {
+                if (WaitIfPaused != null) await WaitIfPaused(token);
                 bool hasSpace = toRetainerBag
                     ? await CheckRetainerBagSpaceAsync()
                     : await CheckInventorySpaceAsync();

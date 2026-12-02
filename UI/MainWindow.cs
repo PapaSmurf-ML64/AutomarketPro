@@ -419,6 +419,14 @@ namespace AutomarketPro.UI
                     }
                     
                     ImGui.SameLine();
+                    if (ImGui.Button(Automation.Paused ? "[>] Resume" : "[||] Pause", new Vector2(90, 25)))
+                    {
+                        Automation.PauseAutomation();
+                    }
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip("Pauses at the next safe point (between items or retainers)");
+                    
+                    ImGui.SameLine();
                     if (ImGui.Button("[S] Scan Only", new Vector2(100, 25)))
                     {
                         // Log button click immediately
@@ -452,7 +460,10 @@ namespace AutomarketPro.UI
             }
             else if (Automation.Running)
             {
-                ImGui.TextColored(new Vector4(0, 1, 0, 1), "[>] Running");
+                if (Automation.Paused)
+                    ImGui.TextColored(new Vector4(1, 0.8f, 0, 1), "[||] Paused");
+                else
+                    ImGui.TextColored(new Vector4(0, 1, 0, 1), "[>] Running");
                 
                 ImGui.SameLine();
                 var safeStatus = string.IsNullOrEmpty(AutomationStatus) ? "Ready" : AutomationStatus;
