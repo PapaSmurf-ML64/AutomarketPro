@@ -19,8 +19,9 @@ VERSION="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}.0"
 
 command -v jq >/dev/null 2>&1 || { echo "❌ jq is required (install it with your package manager)" >&2; exit 1; }
 
-# Dalamud only offers an update when the version goes up
-CURRENT=$(jq -r '.AssemblyVersion' AutomarketPro.json)
+# Dalamud only offers an update when the version goes up. Compare against the published feed
+# (repo.json): the build manifests may already carry the upcoming version during development.
+CURRENT=$(jq -r '.[0].AssemblyVersion' repo.json)
 if [ "$(printf '%s\n%s\n' "$CURRENT" "$VERSION" | sort -V | tail -n1)" != "$VERSION" ] || [ "$CURRENT" = "$VERSION" ]; then
     echo "❌ New version $VERSION must be greater than current $CURRENT" >&2
     exit 1

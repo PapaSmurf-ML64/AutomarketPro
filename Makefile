@@ -32,7 +32,7 @@ endif
 DEPLOY_FILES = $(DLL_NAME) ECommons.dll $(PROJECT_NAME).deps.json automarketlogo_icon_64.png
 
 # Rebuild when any source file changes, not just the entry point
-SOURCES := $(shell find . -name '*.cs' -not -path './bin/*' -not -path './obj/*') $(CSPROJ)
+SOURCES := $(shell find . -name '*.cs' -not -path './bin/*' -not -path './obj/*') $(CSPROJ) $(SOURCE_JSON)
 
 # .NET build configuration
 CONFIGURATION = Debug
