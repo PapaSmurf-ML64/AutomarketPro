@@ -63,31 +63,27 @@ AutomarketPro/
 
 ## Release Workflow
 
-Follow these steps in order to avoid version mismatches:
+The release tag is the single source of truth for the version: tag `vX.Y.Z` means `AssemblyVersion` `X.Y.Z.0` everywhere. Requires `jq` and `zip`.
 
-1. **Bump `AutomarketPro.json`** — update `AssemblyVersion` manually (the Makefile only auto-bumps `repo.json`):
-   ```json
-   "AssemblyVersion": "1.0.0.X"
-   ```
-
-2. **Build a Release binary:**
+1. **Package** — one command sets the version and builds:
    ```bash
-   dotnet build -c Debug
+   make package RELEASE_TAG=vX.Y.Z
    ```
+   This runs `scripts/set-version.sh`, which writes `X.Y.Z.0` to `AutomarketPro.json`, `AutomarketPro.yaml` and `repo.json`, and points `repo.json`'s download links at the `vX.Y.Z` release with a fresh `LastUpdate`. It then builds a **Release** binary (the DLL is stamped with the same version, read from `AutomarketPro.json`) and writes `dist/AutomarketPro.zip`.
 
-3. **Package with the release tag** — this also auto-increments `repo.json` AssemblyVersion, updates the timestamp, and sets the download URLs:
-   ```bash
-   make package RELEASE_TAG=v1.X.Y
-   ```
+   It refuses to run if the tag is missing, isn't `vX.Y.Z`, already exists, or isn't higher than the current version (Dalamud only offers updates when the version goes up).
 
-4. **Commit and push everything** (source changes + both json files + `dist/` is gitignored):
+2. **Commit, tag and push:**
    ```bash
-   git add .
+   git add AutomarketPro.json AutomarketPro.yaml repo.json
    git commit -m "release vX.Y.Z"
-   git push
+   git tag vX.Y.Z
+   git push && git push --tags
    ```
 
-5. **Create a GitHub Release** tagged `v1.X.Y` and upload `dist/AutomarketPro.zip`.
+3. **Create a GitHub Release** for tag `vX.Y.Z` and upload `dist/AutomarketPro.zip` (`dist/` is gitignored). The asset must be named `AutomarketPro.zip` to match the download links.
+
+Never edit `AssemblyVersion` by hand. To fix a botched release, cut a new patch version instead.
 
 Dalamud detects updates via the `AssemblyVersion` in `repo.json`, which is hosted at:
 ```

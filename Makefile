@@ -102,39 +102,29 @@ info:
 	fi
 
 # Package plugin for release
-# Usage: make package [RELEASE_TAG=v1.0.0]
-# If RELEASE_TAG is not provided, uses existing DownloadLink URLs
-package: $(BUILD_DLL) $(BUILD_JSON)
-	@echo "📦 Creating release package..."
-	@echo "🕒 Updating repo.json LastUpdate timestamp and AssemblyVersion..."
-	@TIMESTAMP=$$(date +%s); \
-	if command -v jq >/dev/null 2>&1; then \
-		CURRENT_VERSION=$$(jq -r '.[0].AssemblyVersion' repo.json); \
-		MAJOR=$$(echo $$CURRENT_VERSION | cut -d. -f1); \
-		MINOR=$$(echo $$CURRENT_VERSION | cut -d. -f2); \
-		PATCH=$$(echo $$CURRENT_VERSION | cut -d. -f3); \
-		BUILD=$$(echo $$CURRENT_VERSION | cut -d. -f4); \
-		NEW_BUILD=$$((BUILD + 1)); \
-		NEW_VERSION="$$MAJOR.$$MINOR.$$PATCH.$$NEW_BUILD"; \
-		REPO_URL=$$(jq -r '.[0].RepoUrl' repo.json); \
-		if [ -n "$$RELEASE_TAG" ]; then \
-			DOWNLOAD_URL="$$REPO_URL/releases/download/$$RELEASE_TAG/$(PROJECT_NAME).zip"; \
-			jq --arg ts $$TIMESTAMP --arg ver $$NEW_VERSION --arg url $$DOWNLOAD_URL '.[0].LastUpdate = ($$ts | tonumber) | .[0].AssemblyVersion = $$ver | .[0].DownloadLinkInstall = $$url | .[0].DownloadLinkUpdate = $$url | .[0].DownloadLinkTesting = $$url' repo.json > repo.json.tmp && mv repo.json.tmp repo.json; \
-			echo "✅ Updated LastUpdate to $$TIMESTAMP, AssemblyVersion to $$NEW_VERSION, and DownloadLinks to $$RELEASE_TAG"; \
-		else \
-			jq --arg ts $$TIMESTAMP --arg ver $$NEW_VERSION '.[0].LastUpdate = ($$ts | tonumber) | .[0].AssemblyVersion = $$ver' repo.json > repo.json.tmp && mv repo.json.tmp repo.json; \
-			echo "✅ Updated LastUpdate to $$TIMESTAMP and AssemblyVersion to $$NEW_VERSION"; \
-			echo "⚠️  Note: DownloadLinks unchanged. To update them, run: make package RELEASE_TAG=v1.0.1"; \
-		fi; \
-	else \
-		sed -i.bak "s/\"LastUpdate\": [0-9]*/\"LastUpdate\": $$TIMESTAMP/" repo.json && rm -f repo.json.bak; \
-		echo "✅ Timestamp updated (jq not available, AssemblyVersion not updated)"; \
+# Usage: make package RELEASE_TAG=v1.4.2
+#   1. Sets AssemblyVersion 1.4.2.0 in AutomarketPro.json, AutomarketPro.yaml and repo.json
+#      (plus repo.json download links and LastUpdate) via scripts/set-version.sh
+#   2. Builds a Release binary stamped with that version
+#   3. Zips it to dist/AutomarketPro.zip
+RELEASE_DIR = bin/Release
+
+package:
+	@if [ -z "$(RELEASE_TAG)" ]; then \
+		echo "❌ RELEASE_TAG is required, e.g. make package RELEASE_TAG=v1.4.2"; exit 1; \
 	fi
+	@if git rev-parse -q --verify "refs/tags/$(RELEASE_TAG)" >/dev/null; then \
+		echo "❌ Tag $(RELEASE_TAG) already exists - pick a new version"; exit 1; \
+	fi
+	@./scripts/set-version.sh $(RELEASE_TAG)
+	@echo "🔨 Building Release..."
+	dotnet build -c Release
+	@echo "📦 Creating release package..."
 	@mkdir -p dist
 	@rm -f dist/$(PROJECT_NAME).zip
-	@cd $(BUILD_DIR) && \
+	@cd $(RELEASE_DIR) && \
 		([ -f $(DLL_NAME) ] && zip -q ../../dist/$(PROJECT_NAME).zip $(DLL_NAME) || (echo "❌ $(DLL_NAME) not found" && exit 1)) && \
-		([ -f ECommons.dll ] && zip -q ../../dist/$(PROJECT_NAME).zip ECommons.dll || echo "⚠️  ECommons.dll not found - may cause loading issues") && \
+		([ -f ECommons.dll ] && zip -q ../../dist/$(PROJECT_NAME).zip ECommons.dll || (echo "❌ ECommons.dll not found - plugin would fail to load" && exit 1)) && \
 		([ -f $(DLL_NAME:.dll=.deps.json) ] && zip -q ../../dist/$(PROJECT_NAME).zip $(DLL_NAME:.dll=.deps.json) || echo "⚠️  $(DLL_NAME:.dll=.deps.json) not found") && \
 		cd ../.. && \
 		([ -f $(JSON_NAME) ] && zip -q dist/$(PROJECT_NAME).zip $(JSON_NAME) || (echo "❌ $(JSON_NAME) not found" && exit 1)) && \
@@ -181,7 +171,7 @@ help:
 	@echo "  make build      - Build and deploy plugin (default)"
 	@echo "  make build-only - Build without deploying"
 	@echo "  make deploy     - Deploy files (after building)"
-	@echo "  make package    - Create release zip package"
+	@echo "  make package RELEASE_TAG=vX.Y.Z - Set version everywhere, build Release, create zip"
 	@echo "  make package-dev - Create dev zip package"
 	@echo "  make clean      - Clean build artifacts"
 	@echo "  make rebuild    - Clean and rebuild"

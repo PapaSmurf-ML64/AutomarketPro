@@ -13,7 +13,19 @@
     <OutputPath>bin\$(Configuration)\</OutputPath>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
-    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <!-- Stamp the DLL with the manifest's AssemblyVersion (single source of truth: AutomarketPro.json,
+         set by scripts/set-version.sh). Only version attributes are generated. -->
+    <ManifestVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/AutomarketPro.json')), '"AssemblyVersion"\s*:\s*"([0-9.]+)"').Groups[1].Value)</ManifestVersion>
+    <Version>$(ManifestVersion)</Version>
+    <AssemblyVersion>$(ManifestVersion)</AssemblyVersion>
+    <FileVersion>$(ManifestVersion)</FileVersion>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <GenerateAssemblyTitleAttribute>false</GenerateAssemblyTitleAttribute>
+    <GenerateAssemblyDescriptionAttribute>false</GenerateAssemblyDescriptionAttribute>
+    <GenerateAssemblyConfigurationAttribute>false</GenerateAssemblyConfigurationAttribute>
+    <GenerateAssemblyCompanyAttribute>false</GenerateAssemblyCompanyAttribute>
+    <GenerateAssemblyProductAttribute>false</GenerateAssemblyProductAttribute>
+    <GenerateAssemblyInformationalVersionAttribute>false</GenerateAssemblyInformationalVersionAttribute>
   </PropertyGroup>
   
   <PropertyGroup>
