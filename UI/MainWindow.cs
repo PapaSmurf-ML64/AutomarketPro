@@ -563,14 +563,14 @@ namespace AutomarketPro.UI
                 }
                 
                 // Display current world at the top
-                var worldName = Scanner.CurrentWorldName;
+                var worldName = Scanner.HomeWorldName;
                 if (string.IsNullOrEmpty(worldName))
                 {
-                    SafeTextColored(new Vector4(0.8f, 0.8f, 0.2f, 1), "Current World: Loading...");
+                    SafeTextColored(new Vector4(0.8f, 0.8f, 0.2f, 1), "Home World: Loading...");
                 }
                 else
                 {
-                    SafeText($"Current World: {worldName}");
+                    SafeText($"Home World: {worldName} (prices compared on this server only)");
                 }
                 
                 ImGui.Separator();
@@ -735,12 +735,6 @@ namespace AutomarketPro.UI
                     var autoUndercut = config.AutoUndercut;
                     if (ImGui.Checkbox("Auto-undercut lowest price", ref autoUndercut))
                         config.AutoUndercut = autoUndercut;
-
-                    var dataCenterScan = config.DataCenterScan;
-                    if (ImGui.Checkbox("Data Center Scan", ref dataCenterScan))
-                        config.DataCenterScan = dataCenterScan;
-                    if (ImGui.IsItemHovered())
-                        ImGui.SetTooltip("Prices against the lowest listing anywhere on your data center instead of just your world.\nItems are still listed on your home world, so this undercuts cross-world sellers too.");
 
                     var manageListedItems = config.ManageListedItems;
                     if (ImGui.Checkbox("Manage Listed Items", ref manageListedItems))

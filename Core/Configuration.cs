@@ -27,9 +27,6 @@ namespace AutomarketPro.Core
         public bool SkipCollectables { get; set; } = true;
         public bool SkipGear { get; set; } = false;
         
-        // Scanning settings
-        public bool DataCenterScan { get; set; } = false;
-        
         // Listed item management settings
         public bool ManageListedItems { get; set; } = false;
         
@@ -127,7 +124,6 @@ namespace AutomarketPro.Core
             SkipHQItems = false;
             SkipCollectables = true;
             SkipGear = false;
-            DataCenterScan = false;
             ManageListedItems = false;
             AutoRepriceEnabled = false;
             AutoRepriceMinDelayMinutes = 1;

@@ -116,7 +116,6 @@ All settings live in the **Settings** tab.
 - **Outlier Price Threshold (%)**: If the cheapest listing is below this percentage of the next cheapest, it is treated as an outlier and skipped. Set to 0 to always undercut the absolute lowest price (default: 50%)
 - **Min Profit Threshold**: Minimum profit over vendor price required to list on MB (default: 100 gil)
 - **Auto-undercut**: Automatically undercut the lowest market price when listing
-- **Data Center Scan**: Fetch prices from the entire data center instead of your home world only
 - **Manage Listed Items**: Adjust prices on already-listed retainer items to stay competitive before listing new ones
 
 ### Automation Settings

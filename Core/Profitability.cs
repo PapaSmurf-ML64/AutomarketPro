@@ -9,8 +9,7 @@ namespace AutomarketPro.Core
         uint VendorPrice,
         int Quantity,
         bool CanBeListedOnMarketBoard,
-        bool PriceFetchFailed,
-        uint? DataCenterCachedPrice);
+        bool PriceFetchFailed);
 
     public readonly record struct ProfitSettings(bool AutoUndercut, int UndercutAmount, int MinProfitThreshold);
 
@@ -37,17 +36,6 @@ namespace AutomarketPro.Core
             // Price unknown: never profitable (callers must also not vendor it)
             if (item.PriceFetchFailed)
                 return new ProfitResult(item.MarketPrice, 0, 0, 0, false);
-
-            // Data center scan: use the cached lowest DC price directly
-            if (item.DataCenterCachedPrice is uint cachedPrice)
-            {
-                uint listing = settings.AutoUndercut && cachedPrice > 0
-                    ? PriceMath.UndercutPrice(cachedPrice, settings.UndercutAmount)
-                    : cachedPrice;
-                int margin = (int)listing - (int)item.VendorPrice;
-                long total = (long)margin * item.Quantity;
-                return new ProfitResult(cachedPrice, listing, margin, total, margin > settings.MinProfitThreshold);
-            }
 
             // Normal evaluation. A recent sale price is trusted over the board when the board looks
             // depressed: the sale is more than twice the lowest listing, or the listing is near

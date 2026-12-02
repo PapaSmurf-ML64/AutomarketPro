@@ -25,37 +25,25 @@ namespace AutomarketPro.Services
         private int scanState = 0;
         private bool IsScanning => Volatile.Read(ref scanState) == 1;
         private CancellationTokenSource? CancelToken;
+        // The character's home world: retainers always sell there, so it's the only market compared against
         private string? CachedWorldName = null;
-        // Data center of the current world, read from the game's World sheet (not a hard-coded table)
-        private string? CachedDataCenterName = null;
-        // Hashmap to cache lowest data center prices per item ID + HQ status (only used when DataCenterScan is enabled)
-        // Key: (ItemId, IsHQ) -> Value: lowest price
         // The player's retainer names, read at scan start, so their own listings aren't undercut
         private HashSet<string> OwnRetainerNames = new(StringComparer.OrdinalIgnoreCase);
-        private Dictionary<(uint ItemId, bool IsHQ), uint> DataCenterPriceCache = new Dictionary<(uint ItemId, bool IsHQ), uint>();
         
         public IReadOnlyList<ScannedItem> Items => ScannedItems;
         public bool Scanning => IsScanning;
         public event Action? ScanComplete;
         
         /// <summary>
-        /// Gets the current world name. Returns null if not available yet.
+        /// The character's home world (the market their retainers sell on). Null if not available yet.
         /// </summary>
-        public string? CurrentWorldName
+        public string? HomeWorldName
         {
             get
             {
-                if (!string.IsNullOrEmpty(CachedWorldName))
-                    return CachedWorldName;
-                    
-                // Try to get it fresh if not cached
-                var location = GetWorldLocationOnMainThread();
-                if (location != null)
-                {
-                    CachedWorldName = location.Value.World;
-                    CachedDataCenterName = location.Value.DataCenter;
-                }
-                return location?.World;
+                if (string.IsNullOrEmpty(CachedWorldName))
+                    CachedWorldName = GetHomeWorldOnMainThread();
+                return CachedWorldName;
             }
         }
         
@@ -82,17 +70,14 @@ namespace AutomarketPro.Services
         }
         
         /// <summary>
-        /// Refreshes the cached world and data center from the player's current world. Framework thread only.
-        /// Keeps the previous values if the player isn't available.
+        /// Refreshes the cached home world. Framework thread only. Keeps the previous value if the
+        /// player isn't available.
         /// </summary>
         public void CacheWorldName()
         {
-            var location = GetWorldLocationOnMainThread();
-            if (location != null)
-            {
-                CachedWorldName = location.Value.World;
-                CachedDataCenterName = location.Value.DataCenter;
-            }
+            var world = GetHomeWorldOnMainThread();
+            if (world != null)
+                CachedWorldName = world;
         }
         
         public async Task<bool> StartScanning()
@@ -134,7 +119,7 @@ namespace AutomarketPro.Services
                     // Don't return false - let the scan attempt proceed, it will fail gracefully if inventory isn't accessible
                 }
                 
-                // Refresh every scan so data center travel / world visits are picked up.
+                // Refresh every scan (cheap, and picks up a character change).
                 // Reads the local player object - must happen on the framework thread.
                 await Plugin.Framework.RunOnFrameworkThread(() =>
                 {
@@ -145,19 +130,16 @@ namespace AutomarketPro.Services
                 if (OwnRetainerNames.Count == 0)
                     LogWarning("[AutoMarket] [SCAN] Retainer names not loaded yet (no summoning bell used this session) - your own listings can't be excluded from prices");
                 
-                if (string.IsNullOrEmpty(CachedWorldName) || string.IsNullOrEmpty(CachedDataCenterName))
+                if (string.IsNullOrEmpty(CachedWorldName))
                 {
-                    // Never guess a world: prices from the wrong region would drive wrong list/vendor decisions
-                    LogError("[AutoMarket] [SCAN] Could not determine your current world - scan aborted");
-                    Plugin.PrintChat("[AutoMarket] Could not determine your current world. Make sure you are logged in, then try again.");
+                    // Never guess a world: prices from the wrong server would drive wrong list/vendor decisions
+                    LogError("[AutoMarket] [SCAN] Could not determine your home world - scan aborted");
+                    Plugin.PrintChat("[AutoMarket] Could not determine your home world. Make sure you are logged in, then try again.");
                     return false;
                 }
                 
                 ScannedItems = Array.Empty<ScannedItem>();
                 var workingItems = new List<ScannedItem>();
-                
-                // Reset data center price cache on every scan
-                DataCenterPriceCache.Clear();
                 
                 // Send chat message when scanning starts
                 Plugin.PrintChat("[AutoMarket] Scanning inventory started...");
@@ -331,16 +313,16 @@ namespace AutomarketPro.Services
         }
         
         /// <summary>
-        /// Reads the player's current world (the one they are standing on, which is the market they
-        /// sell to) and its data center from the game's World sheet. Returns null if unavailable.
+        /// Reads the character's home world name from the game's World sheet. That's the server their
+        /// retainers sell on, even while visiting another world. Returns null if unavailable.
         /// Framework thread only.
         /// </summary>
-        private (string World, string DataCenter)? GetWorldLocationOnMainThread()
+        private string? GetHomeWorldOnMainThread()
         {
             // Never read game objects off the framework thread
             if (!Plugin.Framework.IsInFrameworkUpdateThread)
             {
-                LogWarning("[AutoMarket] GetWorldLocationOnMainThread called off the framework thread");
+                LogWarning("[AutoMarket] GetHomeWorldOnMainThread called off the framework thread");
                 return null;
             }
             
@@ -353,35 +335,27 @@ namespace AutomarketPro.Services
                         return null;
                     
                     var localPlayer = (FFXIVClientStructs.FFXIV.Client.Game.Character.Character*)objectManager->Objects.IndexSorted[0].Value;
-                    if (localPlayer == null || localPlayer->CurrentWorld == 0)
+                    if (localPlayer == null || localPlayer->HomeWorld == 0)
                         return null;
                     
                     var worldSheet = Plugin.DataManager.GetExcelSheet<Lumina.Excel.Sheets.World>();
-                    if (worldSheet == null || !worldSheet.TryGetRow(localPlayer->CurrentWorld, out var world))
+                    if (worldSheet == null || !worldSheet.TryGetRow(localPlayer->HomeWorld, out var world))
                         return null;
                     
                     var worldName = world.Name.ToString();
-                    var dataCenterName = world.DataCenter.ValueNullable?.Name.ToString();
-                    if (string.IsNullOrEmpty(worldName) || string.IsNullOrEmpty(dataCenterName))
-                    {
-                        LogWarning($"[AutoMarket] World {localPlayer->CurrentWorld} has no name or data center in the World sheet");
-                        return null;
-                    }
-                    
-                    return (worldName, dataCenterName);
+                    return string.IsNullOrEmpty(worldName) ? null : worldName;
                 }
             }
             catch (Exception ex)
             {
-                LogError($"[AutoMarket] [SCAN] Error getting world: {ex.Message}", ex);
+                LogError($"[AutoMarket] [SCAN] Error getting home world: {ex.Message}", ex);
                 return null;
             }
         }
         
         private async Task FetchMarketPrices(List<ScannedItem> items, CancellationToken cancelToken)
         {
-            if (Plugin.Configuration.DataCenterScan)
-                Log($"[AutoMarket] Using data center scan mode: {CachedDataCenterName}");
+            Log($"[AutoMarket] Pricing against your home world: {CachedWorldName}");
 
             foreach (var item in items)
             {
@@ -422,8 +396,8 @@ namespace AutomarketPro.Services
                 }
                 
                 item.PriceFetchFailed = false;
-                bool useDataCenter = Plugin.Configuration.DataCenterScan;
-                string? location = useDataCenter ? CachedDataCenterName : CachedWorldName;
+                // Home world only: a world endpoint returns that server's listings, never other worlds'
+                string? location = CachedWorldName;
                 if (string.IsNullOrEmpty(location))
                 {
                     // World unknown (e.g. called before any scan) - don't guess another region's prices
@@ -443,8 +417,7 @@ namespace AutomarketPro.Services
                 var response = await HttpClient.GetStringAsync(url, cts.Token);
                 var data = JsonConvert.DeserializeObject<UniversalisResponse>(response);
                 
-                // Never compete with ourselves: drop our own retainers' listings. Matched by retainer name;
-                // in Data Center mode a same-named retainer on another world would also be dropped (rare).
+                // Never compete with ourselves: drop our own retainers' listings (matched by retainer name)
                 var competitors = data?.listings?
                     .Where(l => l.pricePerUnit > 0 && (l.retainerName == null || !OwnRetainerNames.Contains(l.retainerName)))
                     .ToList() ?? new List<Listing>();
@@ -460,13 +433,6 @@ namespace AutomarketPro.Services
                         Log($"[AutoMarket] Item {item.ItemId}: ignoring an outlier lowest price; using {lowestPrice:N0} gil");
 
                     item.MarketPrice = lowestPrice;
-                    
-                    if (useDataCenter)
-                    {
-                        var cacheKey = (item.ItemId, item.IsHQ);
-                        if (!DataCenterPriceCache.TryGetValue(cacheKey, out uint cached) || cached > lowestPrice)
-                            DataCenterPriceCache[cacheKey] = lowestPrice;
-                    }
                     
                     if (data?.recentHistory?.Length > 0)
                     {
@@ -518,13 +484,9 @@ namespace AutomarketPro.Services
         {
             var config = Plugin.Configuration;
             
-            uint? dcCachedPrice = null;
-            if (config.DataCenterScan && DataCenterPriceCache.TryGetValue((item.ItemId, item.IsHQ), out uint cached))
-                dcCachedPrice = cached;
-            
             var result = Profitability.Evaluate(
                 new ProfitInputs(item.MarketPrice, item.RecentSalePrice, item.VendorPrice, item.Quantity,
-                                 item.CanBeListedOnMarketBoard, item.PriceFetchFailed, dcCachedPrice),
+                                 item.CanBeListedOnMarketBoard, item.PriceFetchFailed),
                 new ProfitSettings(config.AutoUndercut, config.UndercutAmount, config.MinProfitThreshold));
             
             item.MarketPrice = result.MarketPrice;

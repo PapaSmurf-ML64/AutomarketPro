@@ -9,8 +9,8 @@ namespace AutomarketPro.Tests
 
         private static ProfitInputs Item(
             uint market = 0, uint recentSale = 0, uint vendor = 10, int qty = 1,
-            bool listable = true, bool failed = false, uint? dcPrice = null)
-            => new(market, recentSale, vendor, qty, listable, failed, dcPrice);
+            bool listable = true, bool failed = false)
+            => new(market, recentSale, vendor, qty, listable, failed);
 
         [Fact]
         public void ProfitableItem_IsListedAtUndercut()
@@ -30,8 +30,6 @@ namespace AutomarketPro.Tests
             Assert.Equal(50, r.ProfitPerItem);
             Assert.False(r.IsProfitable);
 
-            var dc = Profitability.Evaluate(Item(vendor: 10, qty: 500, dcPrice: 61), Default);
-            Assert.False(dc.IsProfitable);
         }
 
         [Fact]
@@ -75,15 +73,6 @@ namespace AutomarketPro.Tests
             Assert.False(r.IsProfitable);
             Assert.Equal(0u, r.ListingPrice);
             Assert.Equal(0, r.TotalProfit);
-        }
-
-        [Fact]
-        public void DataCenterCachedPrice_OverridesMarketPrice()
-        {
-            var r = Profitability.Evaluate(Item(market: 5000, dcPrice: 800, vendor: 10), Default);
-            Assert.Equal(800u, r.MarketPrice);
-            Assert.Equal(799u, r.ListingPrice);
-            Assert.True(r.IsProfitable);
         }
 
         [Fact]

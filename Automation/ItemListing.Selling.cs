@@ -25,7 +25,6 @@ namespace AutomarketPro.Automation
             try
             {
                 uint lowestPrice = item.ListingPrice;
-                bool skipComparePrices = Plugin.Configuration.DataCenterScan;
                 
                 // Handle items with quantity > 99 by listing in batches
                 int startingQuantity = item.Quantity; // Track starting quantity for debugging
@@ -116,15 +115,11 @@ namespace AutomarketPro.Automation
                     await Task.Delay(66, token);
                     
                     // Decide the price on the first batch; later batches reuse it.
-                    // Compare Prices reflects the board right now (Data Center Scan uses its cached price instead).
+                    // Compare Prices reflects the home world's board right now.
                     bool priceOk = true;
                     if (firstBatch)
                     {
-                        uint compared = 0;
-                        if (!skipComparePrices)
-                            compared = await ComparePricesAsync(item.IsHQ, token);
-                        else
-                            Log?.Invoke($"[AutoMarket] Using cached data center price for {item.ItemName}: {item.ListingPrice} (skipping compare prices)");
+                        uint compared = await ComparePricesAsync(item.IsHQ, token);
                         
                         var config = Plugin.Configuration;
                         // List Only mode lists everything by design, so it has no vendor floor
