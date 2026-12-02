@@ -100,42 +100,36 @@ namespace AutomarketPro.Automation
         /// </summary>
         private unsafe int GetRetainerMarketItemCountCore(int retainerIndex)
         {
-            try
+            // retainerIndex is the RetainerList row, i.e. display order
+            var retainer = GetRetainerByDisplayIndex(retainerIndex);
+            if (retainer == null)
             {
-                var retainerManager = GetRetainerManagerSafe();
-                if (retainerManager == null)
-                {
-                    LogError?.Invoke("[AutoMarket] RetainerManager is null", null);
-                    return 0;
-                }
-                
-                // Find the retainer by index (matching the order we use in OpenAndSelectRetainer)
-                int validRetainerIndex = 0;
-                for (int i = 0; i < retainerManager->Retainers.Length; i++)
-                {
-                    var retainer = retainerManager->Retainers[i];
-                    if (retainer.RetainerId != 0 && retainer.Name[0] != 0)
-                    {
-                        if (validRetainerIndex == retainerIndex)
-                        {
-                            int count = retainer.MarketItemCount;
-                            Log?.Invoke($"[AutoMarket] Retainer {retainerIndex} has {count} items currently listed on market board");
-                            return count;
-                        }
-                        validRetainerIndex++;
-                    }
-                }
-                
-                LogError?.Invoke($"[AutoMarket] Could not find retainer at index {retainerIndex}", null);
+                LogError?.Invoke($"[AutoMarket] Could not find retainer at list position {retainerIndex}", null);
                 return 0;
             }
-            catch (Exception ex)
-            {
-                LogError?.Invoke($"[AutoMarket] Error getting retainer market item count: {ex.Message}", ex);
-                return 0;
-            }
+            int count = retainer->MarketItemCount;
+            Log?.Invoke($"[AutoMarket] Retainer {retainerIndex} has {count} items currently listed on market board");
+            return count;
         }
         
+        /// <summary>
+        /// Retainer names in RetainerList (display) order. Safe to call from any thread.
+        /// </summary>
+        public List<string> GetRetainerNames() => RunOnFrameworkThreadSync(() =>
+        {
+            var names = new List<string>();
+            unsafe
+            {
+                for (int i = 0; i < 10; i++)
+                {
+                    var retainer = GetRetainerByDisplayIndex(i);
+                    if (retainer == null) break;
+                    names.Add(retainer->NameString);
+                }
+            }
+            return names;
+        }, new List<string>());
+
         public async Task<bool> OpenAndSelectRetainer(int retainerIndex, CancellationToken token)
         {
             try

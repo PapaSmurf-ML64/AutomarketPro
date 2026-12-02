@@ -14,6 +14,7 @@
   <ItemGroup>
     <Compile Include="../../Core/PriceMath.cs" Link="Core/PriceMath.cs" />
     <Compile Include="../../Core/Profitability.cs" Link="Core/Profitability.cs" />
+    <Compile Include="../../Core/ItemFilter.cs" Link="Core/ItemFilter.cs" />
   </ItemGroup>
 
   <ItemGroup>

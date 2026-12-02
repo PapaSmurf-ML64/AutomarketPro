@@ -238,6 +238,9 @@ namespace AutomarketPro.Services
                 LogError("[AutoMarket] [SCAN] Item sheet is null");
                 return;
             }
+            var config = Plugin.Configuration;
+            var filterSettings = new ItemFilterSettings(config.SkipHQItems, config.SkipCollectables, config.SkipGear);
+            
             var inventoryTypes = new[]
             {
                 InventoryType.Inventory1,
@@ -264,7 +267,13 @@ namespace AutomarketPro.Services
                     
                     // Skip ignored items
                     if (Plugin.Configuration.IgnoredItemIds.Contains(slot->ItemId)) continue;
-                    
+
+                    // Skip HQ / collectables / gear per the Filter settings
+                    bool slotIsHQ = slot->Flags.HasFlag(InventoryItem.ItemFlags.HighQuality);
+                    bool slotIsCollectable = slot->Flags.HasFlag(InventoryItem.ItemFlags.Collectable) || itemData.AlwaysCollectable;
+                    bool itemIsGear = itemData.EquipSlotCategory.RowId != 0;
+                    if (ItemFilter.ShouldSkip(slotIsHQ, slotIsCollectable, itemIsGear, filterSettings)) continue;
+
                     // Check if item can be listed on market board
                     // ItemSearchCategory.RowId == 0 means it can't be listed on MB
                     bool canBeListedOnMB = itemData.ItemSearchCategory.RowId != 0;
@@ -280,7 +289,7 @@ namespace AutomarketPro.Services
                         ItemId = slot->ItemId,
                         ItemName = itemName,
                         Quantity = slot->Quantity,
-                        IsHQ = slot->Flags.HasFlag(InventoryItem.ItemFlags.HighQuality),
+                        IsHQ = slotIsHQ,
                         VendorPrice = itemData.PriceLow,
                         StackSize = itemData.StackSize,
                         InventoryType = type,
@@ -406,7 +415,8 @@ namespace AutomarketPro.Services
                     return;
                 }
                 
-                var hqParam = item.IsHQ ? "?hq=1" : "";
+                // Always filter by quality: without the parameter Universalis mixes HQ and NQ listings and sales
+                var hqParam = item.IsHQ ? "?hq=true" : "?hq=false";
                 var url = $"https://universalis.app/api/v2/{Uri.EscapeDataString(location)}/{item.ItemId}{hqParam}";
                 
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancelToken);

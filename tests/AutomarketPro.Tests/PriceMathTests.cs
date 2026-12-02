@@ -82,3 +82,61 @@ namespace AutomarketPro.Tests
         }
     }
 }
+
+namespace AutomarketPro.Tests
+{
+    public class ChooseListingPriceTests
+    {
+        [Fact]
+        public void UsesComparePricesWhenAvailable()
+        {
+            Assert.True(PriceMath.ChooseListingPrice(comparedLowest: 1000, scanListingPrice: 1500, autoUndercut: true, undercutAmount: 1, vendorPrice: 10, out var price));
+            Assert.Equal(999u, price);
+        }
+
+        [Fact]
+        public void FallsBackToScanPriceWhenCompareFailed()
+        {
+            Assert.True(PriceMath.ChooseListingPrice(0, scanListingPrice: 1499, autoUndercut: true, undercutAmount: 1, vendorPrice: 10, out var price));
+            Assert.Equal(1499u, price);
+        }
+
+        [Fact]
+        public void RespectsAutoUndercutOff()
+        {
+            // Regression: listing always undercut even with Auto-undercut disabled
+            Assert.True(PriceMath.ChooseListingPrice(1000, 1500, autoUndercut: false, undercutAmount: 1, vendorPrice: 10, out var price));
+            Assert.Equal(1000u, price);
+        }
+
+        [Fact]
+        public void RefusesToListBelowVendorPrice()
+        {
+            // Regression: the board dropped after the scan and the item was listed for less than vendor value
+            Assert.False(PriceMath.ChooseListingPrice(comparedLowest: 50, scanListingPrice: 1500, autoUndercut: true, undercutAmount: 1, vendorPrice: 100, out var price));
+            Assert.Equal(49u, price);
+        }
+
+        [Fact]
+        public void ListingAtExactlyVendorPriceIsAllowed()
+        {
+            Assert.True(PriceMath.ChooseListingPrice(101, 0, autoUndercut: true, undercutAmount: 1, vendorPrice: 100, out var price));
+            Assert.Equal(100u, price);
+        }
+
+        [Fact]
+        public void NoVendorPriceMeansNoFloor()
+        {
+            // Used by List Only mode, which lists everything by design
+            Assert.True(PriceMath.ChooseListingPrice(2, 0, autoUndercut: true, undercutAmount: 1, vendorPrice: 0, out var price));
+            Assert.Equal(1u, price);
+        }
+
+        [Fact]
+        public void NoPriceAtAllFails()
+        {
+            Assert.False(PriceMath.ChooseListingPrice(0, 0, autoUndercut: true, undercutAmount: 1, vendorPrice: 0, out var price));
+            Assert.Equal(0u, price);
+        }
+    }
+}

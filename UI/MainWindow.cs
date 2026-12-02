@@ -814,32 +814,27 @@ namespace AutomarketPro.UI
                     ImGui.TextUnformatted("Exclude retainers from clearing (checked = skip):");
                     ImGui.Spacing();
 
+                    // Labels follow the RetainerList order, which is the order clearing uses
+                    var retainerNames = Automation.GetRetainerNames();
                     if (ImGui.BeginTable("ClearRetainerTable", 2, ImGuiTableFlags.None))
                     {
                         ImGui.TableSetupColumn("Col1", ImGuiTableColumnFlags.WidthStretch);
                         ImGui.TableSetupColumn("Col2", ImGuiTableColumnFlags.WidthStretch);
 
-                        for (int row = 0; row < 5; row++)
+                        int shown = retainerNames.Count > 0 ? retainerNames.Count : 10;
+                        for (int index = 0; index < shown; index++)
                         {
-                            ImGui.TableNextRow();
+                            if (index % 2 == 0) ImGui.TableNextRow();
+                            ImGui.TableSetColumnIndex(index % 2);
 
-                            ImGui.TableSetColumnIndex(0);
-                            int leftIndex = row;
-                            bool leftExcluded = config.ClearExcludedRetainers.Contains(leftIndex);
-                            if (ImGui.Checkbox($"Retainer {leftIndex + 1}##clearExclude{leftIndex}", ref leftExcluded))
+                            string label = index < retainerNames.Count && !string.IsNullOrEmpty(retainerNames[index])
+                                ? $"{index + 1}. {retainerNames[index]}"
+                                : $"Retainer {index + 1}";
+                            bool excluded = config.ClearExcludedRetainers.Contains(index);
+                            if (ImGui.Checkbox($"{label}##clearExclude{index}", ref excluded))
                             {
-                                if (leftExcluded) config.ClearExcludedRetainers.Add(leftIndex);
-                                else config.ClearExcludedRetainers.Remove(leftIndex);
-                                config.Save();
-                            }
-
-                            ImGui.TableSetColumnIndex(1);
-                            int rightIndex = row + 5;
-                            bool rightExcluded = config.ClearExcludedRetainers.Contains(rightIndex);
-                            if (ImGui.Checkbox($"Retainer {rightIndex + 1}##clearExclude{rightIndex}", ref rightExcluded))
-                            {
-                                if (rightExcluded) config.ClearExcludedRetainers.Add(rightIndex);
-                                else config.ClearExcludedRetainers.Remove(rightIndex);
+                                if (excluded) config.ClearExcludedRetainers.Add(index);
+                                else config.ClearExcludedRetainers.Remove(index);
                                 config.Save();
                             }
                         }

@@ -122,6 +122,22 @@ namespace AutomarketPro.Automation
         }
 
         /// <summary>
+        /// Gets a retainer by its position in the RetainerList window (the order the player sees and the
+        /// index the list's click callback uses). This is NOT the order of RetainerManager.Retainers: the
+        /// game keeps a separate display order, so indexing the raw array can hit a different retainer.
+        /// Returns null if there is no retainer at that position. Framework thread only.
+        /// </summary>
+        protected unsafe FFXIVClientStructs.FFXIV.Client.Game.RetainerManager.Retainer* GetRetainerByDisplayIndex(int displayIndex)
+        {
+            AssertFrameworkThread(nameof(GetRetainerByDisplayIndex));
+            var retainerManager = FFXIVClientStructs.FFXIV.Client.Game.RetainerManager.Instance();
+            if (retainerManager == null || displayIndex < 0)
+                return null;
+            var retainer = retainerManager->GetRetainerBySortedIndex((uint)displayIndex);
+            return retainer != null && retainer->RetainerId != 0 ? retainer : null;
+        }
+
+        /// <summary>
         /// Logs (in debug mode) when game memory is touched off the framework thread, to catch regressions.
         /// </summary>
         protected void AssertFrameworkThread(string caller)

@@ -315,23 +315,22 @@ namespace AutomarketPro.Services
             {
                 var item = unprofitable.Peek(); // Peek to check before dequeueing
                 
-                // Try to vendor the item
-                success = await ItemListing.VendorItem(item, token);
-                if (!success)
+                // Vendor every stack of the item; returns the number actually sold
+                int unitsSold = await ItemListing.VendorItem(item, token);
+                unprofitable.Dequeue();
+                if (unitsSold == 0)
                 {
                     LogError($"[AutoMarket] Failed to vendor item {item.ItemName} (ID: {item.ItemId})");
-                    // Remove failed item and continue
-                    unprofitable.Dequeue();
                     continue;
                 }
                 
-                // Successfully vendored
-                unprofitable.Dequeue();
                 weVendored = true; // Mark that we vendored at least one item
-                StatusUpdate?.Invoke($"Vendored {item.ItemName ?? "Item#" + item.ItemId} for {item.VendorPrice:N0} gil");
+                if (unitsSold < item.Quantity)
+                    LogError($"[AutoMarket] Only vendored {unitsSold} of {item.Quantity} {item.ItemName}");
+                StatusUpdate?.Invoke($"Vendored {unitsSold} {item.ItemName} for {item.VendorPrice * unitsSold:N0} gil");
                 
-                LastRunSummary.ItemsVendored += item.Quantity;
-                LastRunSummary.EstimatedRevenue += item.VendorPrice * item.Quantity;
+                LastRunSummary.ItemsVendored += unitsSold;
+                LastRunSummary.EstimatedRevenue += (long)item.VendorPrice * unitsSold;
                 
                 // Delay between vendoring actions
                 await Task.Delay(Plugin.Configuration.ActionDelay, token);
@@ -602,6 +601,9 @@ namespace AutomarketPro.Services
         }
         
         public RunSummary GetLastRunSummary() => LastRunSummary;
+        
+        /// <summary>Retainer names in RetainerList order (empty when not logged in).</summary>
+        public List<string> GetRetainerNames() => RetainerInteraction.GetRetainerNames();
         
         public void Dispose()
         {

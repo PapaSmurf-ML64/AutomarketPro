@@ -36,6 +36,27 @@ namespace AutomarketPro.Core
             => (uint)Math.Max(1L, (long)price - undercutAmount);
 
         /// <summary>
+        /// Picks the price for a new listing.
+        /// </summary>
+        /// <param name="comparedLowest">Lowest price read from in-game Compare Prices (0 if unavailable).</param>
+        /// <param name="scanListingPrice">Listing price computed at scan time from Universalis (used if Compare Prices failed).</param>
+        /// <param name="vendorPrice">Vendor price of the item: never list below it.</param>
+        /// <param name="price">The chosen price when the method returns true.</param>
+        /// <returns>False when there is no usable price, or the only price would be below vendor value.</returns>
+        public static bool ChooseListingPrice(uint comparedLowest, uint scanListingPrice, bool autoUndercut, int undercutAmount, uint vendorPrice, out uint price)
+        {
+            if (comparedLowest > 0)
+                price = autoUndercut ? UndercutPrice(comparedLowest, undercutAmount) : comparedLowest;
+            else
+                price = scanListingPrice;
+
+            if (price == 0)
+                return false;
+
+            return vendorPrice == 0 || price >= vendorPrice;
+        }
+
+        /// <summary>
         /// Decides what to do with one of our listings given the cheapest price on the board.
         /// </summary>
         /// <param name="currentPrice">Our listing's current price (0 if it couldn't be read).</param>

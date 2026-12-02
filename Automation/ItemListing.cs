@@ -70,14 +70,14 @@ namespace AutomarketPro.Automation
         /// Returns the quantity of <paramref name="itemId"/> in the given slot (0 if empty or a different item).
         /// Reads on the framework thread.
         /// </summary>
-        private Task<int> GetSlotQuantityAsync(uint itemId, InventoryType inventoryType, int slot)
+        private Task<int> GetSlotQuantityAsync(uint itemId, bool isHQ, InventoryType inventoryType, int slot)
         {
             return RunOnFrameworkThreadAsync(() =>
             {
                 unsafe
                 {
                     var slotItem = GetInventorySlotSafe(inventoryType, slot);
-                    return slotItem != null && slotItem->ItemId == itemId ? (int)slotItem->Quantity : 0;
+                    return slotItem != null && slotItem->ItemId == itemId && IsHQ(slotItem) == isHQ ? (int)slotItem->Quantity : 0;
                 }
             }, 0);
         }
@@ -154,7 +154,7 @@ namespace AutomarketPro.Automation
         /// Opens Compare Prices for the item in the open RetainerSell window and returns the lowest
         /// (outlier-filtered) price, or 0 if none could be read after two attempts.
         /// </summary>
-        private async Task<uint> ComparePricesAsync(CancellationToken token)
+        private async Task<uint> ComparePricesAsync(bool? isHQ, CancellationToken token)
         {
             for (int attempt = 0; attempt < 2 && !token.IsCancellationRequested; attempt++)
             {
@@ -176,9 +176,11 @@ namespace AutomarketPro.Automation
                 }
 
                 await Task.Delay(330, token);
-                uint price = await GetLowestPriceFromComparePrices(token);
+                uint price = await GetLowestPriceFromComparePrices(isHQ, token);
                 if (price > 0)
                     return price;
+                if (lastCompareHadListings)
+                    return 0; // listings loaded but none of this quality: retrying won't change that
             }
             return 0;
         }
@@ -240,7 +242,7 @@ namespace AutomarketPro.Automation
         }
 
         /// <summary>
-        /// Reads the market listing count for the Nth valid retainer from RetainerManager, on the framework thread.
+        /// Reads the market listing count for the retainer at RetainerList position <paramref name="retainerIndex"/>.
         /// </summary>
         private Task<int> ReadRetainerMarketItemCountAsync(int retainerIndex)
         {
@@ -248,19 +250,8 @@ namespace AutomarketPro.Automation
             {
                 unsafe
                 {
-                    var retainerManager = FFXIVClientStructs.FFXIV.Client.Game.RetainerManager.Instance();
-                    if (retainerManager == null) return 0;
-                    int validIndex = 0;
-                    for (int i = 0; i < retainerManager->Retainers.Length; i++)
-                    {
-                        var r = retainerManager->Retainers[i];
-                        if (r.RetainerId != 0 && r.Name[0] != 0)
-                        {
-                            if (validIndex == retainerIndex) return (int)r.MarketItemCount;
-                            validIndex++;
-                        }
-                    }
-                    return 0;
+                    var retainer = GetRetainerByDisplayIndex(retainerIndex);
+                    return retainer == null ? 0 : (int)retainer->MarketItemCount;
                 }
             }, 0);
         }
@@ -300,7 +291,7 @@ namespace AutomarketPro.Automation
                     
                     // Check actual quantity in current slot before calculating batch quantity
                     // Use safe wrapper to re-validate pointer (may have changed since last check)
-                    int actualSlotQuantity = await GetSlotQuantityAsync(item.ItemId, currentInventoryType, currentInventorySlot);
+                    int actualSlotQuantity = await GetSlotQuantityAsync(item.ItemId, item.IsHQ, currentInventoryType, currentInventorySlot);
                     
                     // If current slot is empty, find the next stack
                     if (actualSlotQuantity <= 0)
@@ -314,7 +305,7 @@ namespace AutomarketPro.Automation
                             Log?.Invoke($"[AutoMarket] Found next stack at {currentInventoryType} slot {currentInventorySlot}");
                             
                             // Re-check quantity in the new slot
-                            actualSlotQuantity = await GetSlotQuantityAsync(item.ItemId, currentInventoryType, currentInventorySlot);
+                            actualSlotQuantity = await GetSlotQuantityAsync(item.ItemId, item.IsHQ, currentInventoryType, currentInventorySlot);
                         }
                         else
                         {
@@ -360,16 +351,37 @@ namespace AutomarketPro.Automation
                     
                     await Task.Delay(66, token);
                     
-                    // Compare prices on the first batch only (Data Center Scan uses its cached price instead)
-                    if (firstBatch && !skipComparePrices)
+                    // Decide the price on the first batch; later batches reuse it.
+                    // Compare Prices reflects the board right now (Data Center Scan uses its cached price instead).
+                    bool priceOk = true;
+                    if (firstBatch)
                     {
-                        uint compared = await ComparePricesAsync(token);
-                        if (compared > 0)
-                            lowestPrice = AutomarketPro.Core.PriceMath.UndercutPrice(compared, Plugin.Configuration.UndercutAmount);
-                    }
-                    else if (firstBatch && skipComparePrices)
-                    {
-                        Log?.Invoke($"[AutoMarket] Using cached data center price for {item.ItemName}: {lowestPrice} (skipping compare prices)");
+                        uint compared = 0;
+                        if (!skipComparePrices)
+                            compared = await ComparePricesAsync(item.IsHQ, token);
+                        else
+                            Log?.Invoke($"[AutoMarket] Using cached data center price for {item.ItemName}: {item.ListingPrice} (skipping compare prices)");
+                        
+                        var config = Plugin.Configuration;
+                        // List Only mode lists everything by design, so it has no vendor floor
+                        uint vendorFloor = config.ListOnlyMode ? 0 : item.VendorPrice;
+                        priceOk = AutomarketPro.Core.PriceMath.ChooseListingPrice(
+                            compared, item.ListingPrice, config.AutoUndercut, config.UndercutAmount, vendorFloor, out lowestPrice);
+                        
+                        if (!priceOk)
+                        {
+                            LogError?.Invoke(lowestPrice == 0
+                                ? $"[AutoMarket] No price available for {item.ItemName} - not listing"
+                                : $"[AutoMarket] {item.ItemName}: listing price {lowestPrice:N0} would be below vendor price {vendorFloor:N0} - not listing", null);
+                        }
+                        else if (compared > 0 && lowestPrice != item.ListingPrice)
+                        {
+                            Log?.Invoke($"[AutoMarket] {item.ItemName}: board price now {compared:N0}, listing at {lowestPrice:N0} (scan estimated {item.ListingPrice:N0})");
+                        }
+                        
+                        // Record the real price so the run summary's revenue matches what was listed
+                        if (priceOk)
+                            item.ListingPrice = lowestPrice;
                     }
                     
                     await Task.Delay(66, token);
@@ -380,9 +392,8 @@ namespace AutomarketPro.Automation
                         break;
                     }
                     
-                    if (lowestPrice == 0)
+                    if (!priceOk || lowestPrice == 0)
                     {
-                        LogError?.Invoke("[AutoMarket] No price to set", null);
                         await CancelRetainerSellAsync(token);
                         break;
                     }
@@ -410,7 +421,7 @@ namespace AutomarketPro.Automation
                         
                         // Verify current slot still has items, if not find next stack
                         // Use safe wrapper to re-validate pointer after delay
-                        bool slotDepleted = await GetSlotQuantityAsync(item.ItemId, currentInventoryType, currentInventorySlot) <= 0;
+                        bool slotDepleted = await GetSlotQuantityAsync(item.ItemId, item.IsHQ, currentInventoryType, currentInventorySlot) <= 0;
                         
                         if (slotDepleted)
                         {
@@ -509,7 +520,7 @@ namespace AutomarketPro.Automation
                 }
 
                 // The slot may have been emptied since the scan
-                int quantity = slot < 0 ? 0 : await GetSlotQuantityAsync(item.ItemId, inventoryType, slot);
+                int quantity = slot < 0 ? 0 : await GetSlotQuantityAsync(item.ItemId, item.IsHQ, inventoryType, slot);
                 if (quantity <= 0)
                     return false;
 
@@ -573,7 +584,10 @@ namespace AutomarketPro.Automation
         /// <paramref name="afterType"/> set, only slots after (afterType, afterSlot) are searched.
         /// Returns slot -1 if none. Framework thread only.
         /// </summary>
-        private unsafe (InventoryType type, int slot) FindStackOfItem(uint itemId, InventoryType? afterType = null, int afterSlot = -1)
+        private static unsafe bool IsHQ(FFXIVClientStructs.FFXIV.Client.Game.InventoryItem* slotItem)
+            => slotItem->Flags.HasFlag(FFXIVClientStructs.FFXIV.Client.Game.InventoryItem.ItemFlags.HighQuality);
+
+        private unsafe (InventoryType type, int slot) FindStackOfItem(uint itemId, bool isHQ, InventoryType? afterType = null, int afterSlot = -1)
         {
             bool searching = afterType == null;
             foreach (var type in PlayerInventories)
@@ -592,7 +606,7 @@ namespace AutomarketPro.Automation
                 for (int slot = startSlot; slot < container->Size; slot++)
                 {
                     var slotItem = container->GetInventorySlot(slot);
-                    if (slotItem != null && slotItem->ItemId == itemId && slotItem->Quantity > 0)
+                    if (slotItem != null && slotItem->ItemId == itemId && slotItem->Quantity > 0 && IsHQ(slotItem) == isHQ)
                         return (type, slot);
                 }
             }
@@ -600,7 +614,7 @@ namespace AutomarketPro.Automation
         }
 
         private unsafe (InventoryType type, int slot) FindNextStackOfItem(ScannedItem item, InventoryType afterType, int afterSlot)
-            => FindStackOfItem(item.ItemId, afterType, afterSlot);
+            => FindStackOfItem(item.ItemId, item.IsHQ, afterType, afterSlot);
 
         /// <summary>
         /// Opens the context menu for an item: tries its scanned slot first, then searches the bags.
@@ -614,7 +628,7 @@ namespace AutomarketPro.Automation
 
             // The item moved since the scan: search the bags for it
             var (foundType, foundSlot) = await RunOnFrameworkThreadAsync(
-                () => FindStackOfItem(item.ItemId), (InventoryType.Inventory1, -1));
+                () => FindStackOfItem(item.ItemId, item.IsHQ), (InventoryType.Inventory1, -1));
             if (foundSlot < 0)
             {
                 LogError?.Invoke($"[AutoMarket] Item {item.ItemName} not found in inventory", null);
@@ -662,53 +676,93 @@ namespace AutomarketPro.Automation
         public async Task<bool> ClickPutUpForSale(ScannedItem item, CancellationToken token)
             => await ClickNamedContextMenuEntry("Put Up for Sale", new[] { "Put Up for Sale", "Sell items" }, 99, token);
         
-        public async Task<bool> VendorItem(ScannedItem item, CancellationToken token)
+        /// <summary>
+        /// Sells every stack of the item (same id and quality) to the vendor through the retainer, up to the
+        /// scanned quantity. "Have Retainer Sell Items" sells one stack at a time, so this loops over stacks.
+        /// </summary>
+        /// <returns>The number of items actually sold (0 if nothing could be sold).</returns>
+        public async Task<int> VendorItem(ScannedItem item, CancellationToken token)
         {
+            int unitsSold = 0;
+            int stacksSold = 0;
             try
             {
-                Log?.Invoke($"[AutoMarket] Attempting to vendor item: {item.ItemName} (ID: {item.ItemId})");
-                
-                // Step 1: Find item in inventory and open context menu
-                if (!await OpenItemContextMenu(item, token))
+                Log?.Invoke($"[AutoMarket] Attempting to vendor item: {item.ItemName} (ID: {item.ItemId}, {item.Quantity} total)");
+
+                // Bags hold 140 slots; the cap guards against looping on a slot that never empties
+                for (int stackAttempt = 0; stackAttempt < 140 && unitsSold < item.Quantity && !token.IsCancellationRequested; stackAttempt++)
                 {
-                    LogError?.Invoke($"[AutoMarket] Failed to open context menu for {item.ItemName}", null);
-                    return false;
+                    var (type, slot) = await RunOnFrameworkThreadAsync(
+                        () => FindStackOfItem(item.ItemId, item.IsHQ), (InventoryType.Inventory1, -1));
+                    if (slot < 0)
+                        break; // no stacks left
+
+                    int stackQuantity = await GetSlotQuantityAsync(item.ItemId, item.IsHQ, type, slot);
+                    if (stackQuantity <= 0)
+                        break;
+
+                    if (!await OpenItemContextMenuForSlot(item, type, slot, token))
+                    {
+                        LogError?.Invoke($"[AutoMarket] Failed to open context menu for {item.ItemName} at {type} slot {slot}", null);
+                        break;
+                    }
+
+                    if (!await ClickHaveRetainerSellItems(item, token))
+                    {
+                        LogError?.Invoke($"[AutoMarket] Failed to click 'Have Retainer Sell Items' for {item.ItemName}", null);
+                        break;
+                    }
+
+                    // Confirmation dialog (shown for some items); clicked on the framework thread
+                    await Task.Delay(330, token);
+                    if (await ClickSelectYesnoIfVisibleAsync())
+                    {
+                        Log?.Invoke("[AutoMarket] Found confirmation dialog, clicked Yes");
+                        await Task.Delay(198, token);
+                    }
+
+                    // Only count the stack once its slot has actually emptied
+                    bool emptied = false;
+                    for (int check = 0; check < 10 && !emptied; check++)
+                    {
+                        emptied = await GetSlotQuantityAsync(item.ItemId, item.IsHQ, type, slot) == 0;
+                        if (!emptied) await Task.Delay(66, token);
+                    }
+                    if (!emptied)
+                    {
+                        LogError?.Invoke($"[AutoMarket] {item.ItemName} at {type} slot {slot} was not sold", null);
+                        break;
+                    }
+
+                    unitsSold += stackQuantity;
+                    stacksSold++;
+                    if (unitsSold < item.Quantity)
+                        await Task.Delay(Plugin.Configuration.ActionDelay, token);
                 }
-                
-                // Step 2: Click "Have Retainer Sell Items" from context menu
-                if (!await ClickHaveRetainerSellItems(item, token))
-                {
-                    LogError?.Invoke($"[AutoMarket] Failed to click 'Have Retainer Sell Items' for {item.ItemName}", null);
-                    return false;
-                }
-                
-                // Step 3: Wait for and confirm any confirmation dialog
-                await Task.Delay(330, token); // Give time for confirmation dialog to appear
-                
-                // Check for confirmation dialog (SelectYesno)
-                // Runs on the framework thread: firing addon callbacks from the task thread can crash the client
-                bool confirmationClicked = await ClickSelectYesnoIfVisibleAsync();
-                if (confirmationClicked)
-                    Log?.Invoke("[AutoMarket] Found confirmation dialog, clicked Yes");
-                
-                if (confirmationClicked)
-                {
-                    await Task.Delay(198, token);
-                }
-                
-                return true;
+
+                if (stacksSold > 1)
+                    Log?.Invoke($"[AutoMarket] Vendored {unitsSold} {item.ItemName} across {stacksSold} stacks");
+                return unitsSold;
+            }
+            catch (OperationCanceledException)
+            {
+                return unitsSold;
             }
             catch (Exception ex)
             {
                 LogError?.Invoke($"[AutoMarket] Error vendoring item {item.ItemName}: {ex.Message}", ex);
-                return false;
+                return unitsSold;
             }
         }
         
         public async Task<bool> ClickHaveRetainerSellItems(ScannedItem item, CancellationToken token)
             => await ClickNamedContextMenuEntry("Have Retainer Sell Items", new[] { "Have Retainer Sell Items", "Sell Items" }, 5480, token);
         
-        public async Task<uint> GetLowestPriceFromComparePrices(CancellationToken token)
+        // Set by GetLowestPriceFromComparePrices: true when the result window loaded (even if no listing matched)
+        private bool lastCompareHadListings;
+
+        /// <param name="isHQ">Only consider listings of this quality (null = all).</param>
+        public async Task<uint> GetLowestPriceFromComparePrices(bool? isHQ, CancellationToken token)
         {
             Log?.Invoke("[AutoMarket] Waiting for ItemSearchResult window and prices...");
 
@@ -747,11 +801,14 @@ namespace AutomarketPro.Automation
                             Log?.Invoke($"[AutoMarket] ItemSearchResult has {itemSearch.Entries.Length} entries, parsing prices...");
 
                             var prices = new List<uint>();
+                            int parsedAny = 0;
                             for (int i = 0; i < itemSearch.Entries.Length; i++)
                             {
                                 try
                                 {
                                     var entry = itemSearch.Entries[i];
+                                    var hqIcon = entry.HQImageNode;
+                                    bool entryIsHQ = hqIcon != null && hqIcon->AtkResNode.IsVisible();
                                     AtkTextNode* priceTextNode = null;
                                     try { priceTextNode = entry.PriceTextNode; } catch { continue; }
                                     if (priceTextNode == null) continue;
@@ -767,14 +824,19 @@ namespace AutomarketPro.Automation
                                     var match = System.Text.RegularExpressions.Regex.Match(cleanPrice, @"(\d+)");
                                     if (match.Success && uint.TryParse(match.Groups[1].Value, out uint price))
                                     {
-                                        Log?.Invoke($"[AutoMarket]   Entry {i} price: {price:N0} gil");
-                                        prices.Add(price);
+                                        parsedAny++;
+                                        bool qualityMatches = isHQ == null || entryIsHQ == isHQ.Value;
+                                        Log?.Invoke($"[AutoMarket]   Entry {i} price: {price:N0} gil{(entryIsHQ ? " (HQ)" : "")}{(qualityMatches ? "" : " - other quality, ignored")}");
+                                        if (qualityMatches)
+                                            prices.Add(price);
                                     }
                                 }
                                 catch { }
                             }
 
-                            if (prices.Count > 0)
+                            // Once any entry has loaded, the result is final even if no listing has our
+                            // quality - otherwise we'd poll until timeout.
+                            if (parsedAny > 0)
                                 frameResult = prices;
                         }
                         catch (Exception ex)
@@ -793,9 +855,17 @@ namespace AutomarketPro.Automation
 
             if (token.IsCancellationRequested) return 0;
 
-            if (parsedPrices == null || parsedPrices.Count == 0)
+            lastCompareHadListings = parsedPrices != null;
+
+            if (parsedPrices == null)
             {
                 LogError?.Invoke("[AutoMarket] ItemSearchResult did not appear or contained no parseable prices", null);
+                return 0;
+            }
+
+            if (parsedPrices.Count == 0)
+            {
+                Log?.Invoke($"[AutoMarket] No {(isHQ == true ? "HQ" : "NQ")} listings on the board to compare against");
                 return 0;
             }
 
@@ -937,30 +1007,9 @@ namespace AutomarketPro.Automation
             
             try
             {
-                var retainerManager = FFXIVClientStructs.FFXIV.Client.Game.RetainerManager.Instance();
-                if (retainerManager == null)
-                {
-                    Log?.Invoke("[AutoMarket] RetainerManager is null");
-                    return listedItems;
-                }
-                
-                // Find the retainer by index and read MarketItemCount from the value-type struct copy —
-                // taking &r (address of a local) and dereferencing it after the loop is undefined behaviour.
-                int validRetainerIndex = 0;
-                int marketItemCount = -1;
-                for (int i = 0; i < retainerManager->Retainers.Length; i++)
-                {
-                    var r = retainerManager->Retainers[i];
-                    if (r.RetainerId != 0 && r.Name[0] != 0)
-                    {
-                        if (validRetainerIndex == retainerIndex)
-                        {
-                            marketItemCount = r.MarketItemCount;
-                            break;
-                        }
-                        validRetainerIndex++;
-                    }
-                }
+                // retainerIndex is the RetainerList row (display order), not the raw array index
+                var retainer = GetRetainerByDisplayIndex(retainerIndex);
+                int marketItemCount = retainer == null ? -1 : retainer->MarketItemCount;
 
                 if (marketItemCount < 0)
                 {
@@ -1609,7 +1658,12 @@ namespace AutomarketPro.Automation
                 }
                 
                 // Get all listed items
-                var listedItems = await RunOnFrameworkThreadAsync(() => GetListedItems(retainerIndex), new List<ScannedItem>());
+                var listedItems = await RunOnFrameworkThreadAsync(() =>
+                {
+                    var items = GetListedItems(retainerIndex);
+                    EnrichFromRetainerMarket(items);
+                    return items;
+                }, new List<ScannedItem>());
                 if (listedItems.Count == 0)
                 {
                     Log?.Invoke("[AutoMarket] No items listed on retainer market board");
@@ -1652,7 +1706,17 @@ namespace AutomarketPro.Automation
                         continue;
                     }
                     
-                    uint cheapestPrice = await ComparePricesAsync(token);
+                    uint cheapestPrice = await ComparePricesAsync(listedItem.IsHQ, token);
+                    
+                    if (cheapestPrice == 0 && lastCompareHadListings)
+                    {
+                        // Board loaded but nobody else lists this quality: nothing to undercut
+                        result.AlreadyLowest++;
+                        Log?.Invoke($"[AutoMarket] Slot {i + 1}: no other {(listedItem.IsHQ ? "HQ" : "NQ")} listings, leaving price unchanged");
+                        await CancelRetainerSellAsync(token);
+                        await WaitForRetainerSellListAsync(token);
+                        continue;
+                    }
                     
                     if (cheapestPrice == 0)
                     {
@@ -1716,6 +1780,35 @@ namespace AutomarketPro.Automation
             return result;
         }
         
+        /// <summary>
+        /// Fills ItemId and IsHQ for listed items from the RetainerMarket inventory container, which holds
+        /// the open retainer's listings in the same order as RetainerSellList. The UI text gives neither
+        /// reliably (HQ is an icon glyph, and the item id can't always be resolved from the name).
+        /// Framework thread only.
+        /// </summary>
+        private unsafe void EnrichFromRetainerMarket(List<ScannedItem> listedItems)
+        {
+            var container = GetInventoryContainerSafe(InventoryType.RetainerMarket);
+            if (container == null) return;
+
+            int listIndex = 0;
+            for (int slot = 0; slot < container->Size && listIndex < listedItems.Count; slot++)
+            {
+                var slotItem = container->GetInventorySlot(slot);
+                if (slotItem == null || slotItem->ItemId == 0) continue;
+
+                var listed = listedItems[listIndex++];
+                if (listed.ItemId != 0 && listed.ItemId != slotItem->ItemId)
+                {
+                    // Order assumption broken - don't risk mislabelling the rest
+                    LogError?.Invoke($"[AutoMarket] RetainerMarket slot {slot} holds item {slotItem->ItemId}, list shows {listed.ItemId}; skipping enrichment", null);
+                    return;
+                }
+                listed.ItemId = slotItem->ItemId;
+                listed.IsHQ = IsHQ(slotItem);
+            }
+        }
+
         /// <summary>
         /// Closes ItemSearchResult and cancels the open RetainerSell window without changing the price.
         /// </summary>
