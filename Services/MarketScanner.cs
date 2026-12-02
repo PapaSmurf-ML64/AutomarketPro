@@ -30,6 +30,8 @@ namespace AutomarketPro.Services
         private string? CachedDataCenterName = null;
         // Hashmap to cache lowest data center prices per item ID + HQ status (only used when DataCenterScan is enabled)
         // Key: (ItemId, IsHQ) -> Value: lowest price
+        // The player's retainer names, read at scan start, so their own listings aren't undercut
+        private HashSet<string> OwnRetainerNames = new(StringComparer.OrdinalIgnoreCase);
         private Dictionary<(uint ItemId, bool IsHQ), uint> DataCenterPriceCache = new Dictionary<(uint ItemId, bool IsHQ), uint>();
         
         public IReadOnlyList<ScannedItem> Items => ScannedItems;
@@ -136,8 +138,12 @@ namespace AutomarketPro.Services
                 // Reads the local player object - must happen on the framework thread.
                 await Plugin.Framework.RunOnFrameworkThread(() =>
                 {
-                    if (!Plugin.IsDisposing) CacheWorldName();
+                    if (Plugin.IsDisposing) return;
+                    CacheWorldName();
+                    OwnRetainerNames = AutomarketPro.Automation.GameRetainers.Names();
                 });
+                if (OwnRetainerNames.Count == 0)
+                    LogWarning("[AutoMarket] [SCAN] Retainer names not loaded yet (no summoning bell used this session) - your own listings can't be excluded from prices");
                 
                 if (string.IsNullOrEmpty(CachedWorldName) || string.IsNullOrEmpty(CachedDataCenterName))
                 {
@@ -437,21 +443,21 @@ namespace AutomarketPro.Services
                 var response = await HttpClient.GetStringAsync(url, cts.Token);
                 var data = JsonConvert.DeserializeObject<UniversalisResponse>(response);
                 
-                if (data?.listings?.Length > 0)
+                // Never compete with ourselves: drop our own retainers' listings. Matched by retainer name;
+                // in Data Center mode a same-named retainer on another world would also be dropped (rare).
+                var competitors = data?.listings?
+                    .Where(l => l.pricePerUnit > 0 && (l.retainerName == null || !OwnRetainerNames.Contains(l.retainerName)))
+                    .ToList() ?? new List<Listing>();
+                int ownCount = (data?.listings?.Length ?? 0) - competitors.Count;
+                if (ownCount > 0)
+                    Log($"[AutoMarket] Item {item.ItemId}: ignoring {ownCount} of your own listing(s)");
+                
+                if (competitors.Count > 0)
                 {
-                    var sortedListings = data.listings.OrderBy(l => l.pricePerUnit).ToList();
-                    uint lowestPrice = (uint)sortedListings[0].pricePerUnit;
-
-                    int outlierPct = Plugin.Configuration.OutlierThresholdPercent;
-                    if (outlierPct > 0 && sortedListings.Count >= 2)
-                    {
-                        uint secondLowest = (uint)sortedListings[1].pricePerUnit;
-                        if (AutomarketPro.Core.PriceMath.IsOutlier(lowestPrice, secondLowest, outlierPct))
-                        {
-                            Log($"[AutoMarket] Ignoring outlier price {lowestPrice:N0} gil (below {outlierPct}% of next lowest {secondLowest:N0} gil); using {secondLowest:N0} gil");
-                            lowestPrice = secondLowest;
-                        }
-                    }
+                    uint lowestPrice = PriceMath.LowestCompetitorPrice(
+                        competitors.Select(l => (uint)l.pricePerUnit), Plugin.Configuration.OutlierThresholdPercent, out bool skipped);
+                    if (skipped)
+                        Log($"[AutoMarket] Item {item.ItemId}: ignoring an outlier lowest price; using {lowestPrice:N0} gil");
 
                     item.MarketPrice = lowestPrice;
                     
@@ -462,7 +468,7 @@ namespace AutomarketPro.Services
                             DataCenterPriceCache[cacheKey] = lowestPrice;
                     }
                     
-                    if (data.recentHistory?.Length > 0)
+                    if (data?.recentHistory?.Length > 0)
                     {
                         item.RecentSalePrice = (uint)data.recentHistory
                             .OrderByDescending(h => h.timestamp)

@@ -36,7 +36,12 @@ namespace AutomarketPro.Core
         // Ignored items (item IDs that should be excluded from processing)
         public HashSet<uint> IgnoredItemIds { get; set; } = new HashSet<uint>();
 
-        // Clear feature — 0-based retainer indices to SKIP when clearing (opt-out, all cleared by default)
+        // Clear feature — retainer IDs to SKIP when clearing (opt-out, all cleared by default).
+        // Keyed by ID so an exclusion follows the retainer when the retainer list is reordered.
+        public HashSet<ulong> ClearExcludedRetainerIds { get; set; } = new HashSet<ulong>();
+
+        // Old format: list positions. Kept only so existing configs load; converted to IDs by
+        // MigrateClearExclusions the first time the retainers are known.
         public HashSet<int> ClearExcludedRetainers { get; set; } = new HashSet<int>();
 
         // Clear feature — when true, withdrawn items go to retainer's bag instead of player's inventory
@@ -94,6 +99,21 @@ namespace AutomarketPro.Core
             return before != after;
         }
 
+        /// <summary>
+        /// Converts old position-based clear exclusions to retainer IDs, using the retainers' current
+        /// list order. Returns true if anything was converted (the caller saves).
+        /// </summary>
+        public bool MigrateClearExclusions(IReadOnlyList<ulong> retainerIdsInListOrder)
+        {
+            if (ClearExcludedRetainers.Count == 0 || retainerIdsInListOrder.Count == 0)
+                return false;
+            foreach (var index in ClearExcludedRetainers)
+                if (index >= 0 && index < retainerIdsInListOrder.Count)
+                    ClearExcludedRetainerIds.Add(retainerIdsInListOrder[index]);
+            ClearExcludedRetainers.Clear();
+            return true;
+        }
+
         public void ResetToDefaults()
         {
             UndercutAmount = 1;
@@ -115,6 +135,7 @@ namespace AutomarketPro.Core
             DebugLogsEnabled = false;
             ClearReturnToRetainerInventory = false;
             ClearExcludedRetainers.Clear();
+            ClearExcludedRetainerIds.Clear();
             // IgnoredItemIds is deliberately kept: it's the user's item list, not a setting
         }
     }

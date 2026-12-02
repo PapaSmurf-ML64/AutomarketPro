@@ -13,6 +13,7 @@ namespace AutomarketPro.Models
         public int pricePerUnit { get; set; }
         public int quantity { get; set; }
         public bool hq { get; set; }
+        public string? retainerName { get; set; }
     }
     
     public class RecentHistory

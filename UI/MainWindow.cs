@@ -857,27 +857,29 @@ namespace AutomarketPro.UI
                     ImGui.TextUnformatted("Exclude retainers from clearing (checked = skip):");
                     ImGui.Spacing();
 
-                    // Labels follow the RetainerList order, which is the order clearing uses
-                    var retainerNames = Automation.GetRetainerNames();
-                    if (ImGui.BeginTable("ClearRetainerTable", 2, ImGuiTableFlags.None))
+                    // Shown in RetainerList order; stored by retainer ID so a reorder doesn't move exclusions
+                    var retainers = Automation.GetRetainers();
+                    if (retainers.Count == 0)
+                    {
+                        ImGui.TextColored(new Vector4(0.6f, 0.6f, 0.6f, 1), "Use a summoning bell once this session to load your retainers.");
+                    }
+                    else if (ImGui.BeginTable("ClearRetainerTable", 2, ImGuiTableFlags.None))
                     {
                         ImGui.TableSetupColumn("Col1", ImGuiTableColumnFlags.WidthStretch);
                         ImGui.TableSetupColumn("Col2", ImGuiTableColumnFlags.WidthStretch);
 
-                        int shown = retainerNames.Count > 0 ? retainerNames.Count : 10;
-                        for (int index = 0; index < shown; index++)
+                        for (int index = 0; index < retainers.Count; index++)
                         {
                             if (index % 2 == 0) ImGui.TableNextRow();
                             ImGui.TableSetColumnIndex(index % 2);
 
-                            string label = index < retainerNames.Count && !string.IsNullOrEmpty(retainerNames[index])
-                                ? $"{index + 1}. {retainerNames[index]}"
-                                : $"Retainer {index + 1}";
-                            bool excluded = config.ClearExcludedRetainers.Contains(index);
-                            if (ImGui.Checkbox($"{label}##clearExclude{index}", ref excluded))
+                            var retainer = retainers[index];
+                            string label = string.IsNullOrEmpty(retainer.Name) ? $"Retainer {index + 1}" : $"{index + 1}. {retainer.Name}";
+                            bool excluded = config.ClearExcludedRetainerIds.Contains(retainer.Id);
+                            if (ImGui.Checkbox($"{label}##clearExclude{retainer.Id}", ref excluded))
                             {
-                                if (excluded) config.ClearExcludedRetainers.Add(index);
-                                else config.ClearExcludedRetainers.Remove(index);
+                                if (excluded) config.ClearExcludedRetainerIds.Add(retainer.Id);
+                                else config.ClearExcludedRetainerIds.Remove(retainer.Id);
                                 config.Save();
                             }
                         }

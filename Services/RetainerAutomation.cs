@@ -548,6 +548,8 @@ namespace AutomarketPro.Services
                     return;
                 }
 
+                // Read after the bell is open, so the game has loaded the retainer data
+                var retainers = GetRetainers();
                 int totalWithdrawn = 0;
                 bool stoppedEarly = false;
 
@@ -555,8 +557,12 @@ namespace AutomarketPro.Services
                 {
                     await WaitWhilePausedAsync(cts.Token);
                     
-                    // Opt-out: skip retainers the user has explicitly excluded
-                    if (config.ClearExcludedRetainers.Contains(retainerIndex)) continue;
+                    // Opt-out: skip retainers the user has excluded (by ID, so list reordering doesn't matter)
+                    if (retainerIndex < retainers.Count && config.ClearExcludedRetainerIds.Contains(retainers[retainerIndex].Id))
+                    {
+                        Log($"[AutoMarket] Skipping excluded retainer {retainers[retainerIndex].Name}");
+                        continue;
+                    }
 
                     StatusUpdate?.Invoke($"Clearing Retainer {retainerIndex + 1}...");
                     Log($"[AutoMarket] Opening Retainer {retainerIndex + 1} for clear");
@@ -655,8 +661,17 @@ namespace AutomarketPro.Services
         
         public RunSummary GetLastRunSummary() => LastRunSummary;
         
-        /// <summary>Retainer names in RetainerList order (empty when not logged in).</summary>
-        public List<string> GetRetainerNames() => RetainerInteraction.GetRetainerNames();
+        /// <summary>
+        /// Retainers in RetainerList order (empty until a summoning bell has been used this session).
+        /// Also converts old position-based clear exclusions to IDs once the retainers are known.
+        /// </summary>
+        public List<AutomarketPro.Automation.GameRetainers.Info> GetRetainers()
+        {
+            var retainers = RetainerInteraction.GetRetainers();
+            if (Plugin.Configuration.MigrateClearExclusions(retainers.Select(r => r.Id).ToList()))
+                Plugin.Configuration.Save();
+            return retainers;
+        }
         
         public void Dispose()
         {

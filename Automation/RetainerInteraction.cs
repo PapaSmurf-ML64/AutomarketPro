@@ -113,22 +113,10 @@ namespace AutomarketPro.Automation
         }
         
         /// <summary>
-        /// Retainer names in RetainerList (display) order. Safe to call from any thread.
+        /// The player's retainers in RetainerList (display) order. Safe to call from any thread.
         /// </summary>
-        public List<string> GetRetainerNames() => RunOnFrameworkThreadSync(() =>
-        {
-            var names = new List<string>();
-            unsafe
-            {
-                for (int i = 0; i < 10; i++)
-                {
-                    var retainer = GetRetainerByDisplayIndex(i);
-                    if (retainer == null) break;
-                    names.Add(retainer->NameString);
-                }
-            }
-            return names;
-        }, new List<string>());
+        public List<GameRetainers.Info> GetRetainers()
+            => RunOnFrameworkThreadSync(GameRetainers.InDisplayOrder, new List<GameRetainers.Info>());
 
         public async Task<bool> OpenAndSelectRetainer(int retainerIndex, CancellationToken token)
         {

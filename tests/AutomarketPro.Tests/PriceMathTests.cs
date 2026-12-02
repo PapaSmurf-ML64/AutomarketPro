@@ -140,3 +140,31 @@ namespace AutomarketPro.Tests
         }
     }
 }
+
+namespace AutomarketPro.Tests
+{
+    public class LowestCompetitorPriceTests
+    {
+        [Fact]
+        public void NoCompetitors_ReturnsZero()
+        {
+            Assert.Equal(0u, PriceMath.LowestCompetitorPrice(new uint[0], 50, out var skipped));
+            Assert.False(skipped);
+        }
+
+        [Fact]
+        public void ReturnsLowest_RegardlessOfOrder()
+            => Assert.Equal(900u, PriceMath.LowestCompetitorPrice(new uint[] { 1200, 900, 1000 }, 50, out _));
+
+        [Fact]
+        public void SkipsOutlier()
+        {
+            Assert.Equal(1000u, PriceMath.LowestCompetitorPrice(new uint[] { 1200, 100, 1000 }, 50, out var skipped));
+            Assert.True(skipped);
+        }
+
+        [Fact]
+        public void SingleListingIsNeverAnOutlier()
+            => Assert.Equal(5u, PriceMath.LowestCompetitorPrice(new uint[] { 5 }, 50, out _));
+    }
+}

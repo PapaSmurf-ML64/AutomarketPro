@@ -30,6 +30,25 @@ namespace AutomarketPro.Core
         }
 
         /// <summary>
+        /// The price to compete against: the lowest of <paramref name="competitorPrices"/> (other sellers'
+        /// listings only - the caller leaves out the player's own retainers, so we never undercut
+        /// ourselves), skipping it if it's an outlier against the next lowest. 0 if there are none.
+        /// </summary>
+        public static uint LowestCompetitorPrice(System.Collections.Generic.IEnumerable<uint> competitorPrices, int outlierPercent, out bool skippedOutlier)
+        {
+            skippedOutlier = false;
+            var sorted = new System.Collections.Generic.List<uint>(competitorPrices);
+            if (sorted.Count == 0) return 0;
+            sorted.Sort();
+            if (sorted.Count >= 2 && IsOutlier(sorted[0], sorted[1], outlierPercent))
+            {
+                skippedOutlier = true;
+                return sorted[1];
+            }
+            return sorted[0];
+        }
+
+        /// <summary>
         /// <paramref name="price"/> minus <paramref name="undercutAmount"/>, never below 1 gil.
         /// </summary>
         public static uint UndercutPrice(uint price, int undercutAmount)

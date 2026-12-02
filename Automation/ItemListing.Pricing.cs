@@ -151,6 +151,7 @@ namespace AutomarketPro.Automation
 
                             var prices = new List<uint>();
                             int parsedAny = 0;
+                            var ownRetainers = GameRetainers.Names();
                             for (int i = 0; i < itemSearch.Entries.Length; i++)
                             {
                                 try
@@ -175,8 +176,11 @@ namespace AutomarketPro.Automation
                                     {
                                         parsedAny++;
                                         bool qualityMatches = isHQ == null || entryIsHQ == isHQ.Value;
-                                        Log?.Invoke($"[AutoMarket]   Entry {i} price: {price:N0} gil{(entryIsHQ ? " (HQ)" : "")}{(qualityMatches ? "" : " - other quality, ignored")}");
-                                        if (qualityMatches)
+                                        string seller = ReadRetainerName(entry);
+                                        bool ours = seller.Length > 0 && ownRetainers.Contains(seller);
+                                        string note = ours ? " - your listing, ignored" : qualityMatches ? "" : " - other quality, ignored";
+                                        Log?.Invoke($"[AutoMarket]   Entry {i} price: {price:N0} gil{(entryIsHQ ? " (HQ)" : "")} [{seller}]{note}");
+                                        if (qualityMatches && !ours)
                                             prices.Add(price);
                                     }
                                 }
@@ -214,29 +218,35 @@ namespace AutomarketPro.Automation
 
             if (parsedPrices.Count == 0)
             {
-                Log?.Invoke($"[AutoMarket] No {(isHQ == true ? "HQ" : "NQ")} listings on the board to compare against");
+                Log?.Invoke($"[AutoMarket] No other sellers' {(isHQ == true ? "HQ" : "NQ")} listings on the board to compare against");
                 return 0;
             }
 
-            // Outlier guard: if the lowest price is below the configured % of the next lowest, skip it
-            parsedPrices.Sort();
-            uint lowestPrice = parsedPrices[0];
-            int outlierPct = Plugin.Configuration.OutlierThresholdPercent;
-            if (outlierPct > 0 && parsedPrices.Count >= 2)
-            {
-                uint secondLowest = parsedPrices[1];
-                if (AutomarketPro.Core.PriceMath.IsOutlier(lowestPrice, secondLowest, outlierPct))
-                {
-                    Log?.Invoke($"[AutoMarket] Ignoring outlier lowest price {lowestPrice:N0} gil (below {outlierPct}% of next lowest {secondLowest:N0} gil); using {secondLowest:N0} gil");
-                    lowestPrice = secondLowest;
-                }
-            }
+            uint lowestPrice = AutomarketPro.Core.PriceMath.LowestCompetitorPrice(
+                parsedPrices, Plugin.Configuration.OutlierThresholdPercent, out bool skippedOutlier);
+            if (skippedOutlier)
+                Log?.Invoke($"[AutoMarket] Ignoring an outlier lowest price; using {lowestPrice:N0} gil");
 
             Log?.Invoke($"[AutoMarket] Found lowest price: {lowestPrice:N0} gil (parsed {parsedPrices.Count} entries)");
             return lowestPrice;
         }
 
         
+        /// <summary>Retainer name shown on a Compare Prices row ("" if it can't be read). Framework thread only.</summary>
+        private static unsafe string ReadRetainerName(ECommons.UIHelpers.AddonMasterImplementations.AddonMaster.ItemSearchResult.Entry entry)
+        {
+            try
+            {
+                var node = entry.RetainerTextNode;
+                if (node == null) return "";
+                return ECommons.GenericHelpers.ReadSeString(&node->NodeText).TextValue.Trim();
+            }
+            catch
+            {
+                return "";
+            }
+        }
+
         /// <summary>
         /// Closes ItemSearchResult and cancels the open RetainerSell window without changing the price.
         /// </summary>
