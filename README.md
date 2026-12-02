@@ -38,6 +38,7 @@ Automates inventory scanning, marketboard listing, vendor selling, retainer clea
 2. Extract into your Dalamud plugins directory:
    - **Windows (XIVLauncher)**: `%APPDATA%\XIVLauncher\addon\Hooks\dev\plugins`
    - **macOS (XIV on Mac)**: `~/Library/Application Support/XIV on Mac/dalamud/Hooks/dev/plugins`
+   - **Linux (XIVLauncher.Core)**: any folder added as a dev plugin location in Dalamud's settings
 3. Reload Dalamud or restart the game
 
 ### Method 3: Build from Source

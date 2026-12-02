@@ -18,11 +18,33 @@
   
   <PropertyGroup>
     <NoWarn>CA1416;CS1705</NoWarn>
-    <!-- Windows path (XIVLauncher) -->
-    <DalamudLibPath Condition="'$(OS)' == 'Windows_NT'">$(appdata)\XIVLauncher\addon\Hooks\dev\</DalamudLibPath>
-    <!-- macOS path (XIV on Mac) -->
-    <DalamudLibPath Condition="'$(OS)' != 'Windows_NT'">$(HOME)/Library/Application Support/XIV on Mac/dalamud/Hooks/dev/</DalamudLibPath>
+    <!-- Allow building the net10.0-windows target on macOS/Linux -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
+
+  <!--
+    Dalamud library path. Resolution order:
+      1. -p:DalamudLibPath=... on the command line
+      2. DALAMUD_HOME environment variable (same convention as Dalamud.NET.Sdk)
+      3. Per-OS default for the standard launcher
+  -->
+  <PropertyGroup Condition="'$(DalamudLibPath)' == '' And '$(DALAMUD_HOME)' != ''">
+    <DalamudLibPath>$([MSBuild]::EnsureTrailingSlash('$(DALAMUD_HOME)'))</DalamudLibPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(DalamudLibPath)' == ''">
+    <!-- Windows (XIVLauncher) -->
+    <DalamudLibPath Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(appdata)\XIVLauncher\addon\Hooks\dev\</DalamudLibPath>
+    <!-- macOS (XIV on Mac) -->
+    <DalamudLibPath Condition="$([MSBuild]::IsOSPlatform('OSX'))">$(HOME)/Library/Application Support/XIV on Mac/dalamud/Hooks/dev/</DalamudLibPath>
+    <!-- Linux (XIVLauncher.Core) -->
+    <DalamudLibPath Condition="$([MSBuild]::IsOSPlatform('Linux'))">$(HOME)/.xlcore/dalamud/Hooks/dev/</DalamudLibPath>
+  </PropertyGroup>
+
+  <!-- Fail early with a clear message instead of dozens of missing-type errors -->
+  <Target Name="CheckDalamudLibPath" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(DalamudLibPath)Dalamud.dll')"
+           Text="Dalamud.dll not found in '$(DalamudLibPath)'. Launch the game once with Dalamud so it downloads its libraries, or pass -p:DalamudLibPath=/path/to/Hooks/dev/ (or set DALAMUD_HOME)." />
+  </Target>
   
   <ItemGroup>
     <PackageReference Include="ECommons" Version="3.2.1.6" />

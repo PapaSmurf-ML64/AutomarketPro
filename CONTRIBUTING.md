@@ -5,13 +5,18 @@ Thank you for your interest in contributing! This guide covers development setup
 ## Prerequisites
 
 - **.NET 10.0 SDK**
-- A working **Dalamud** development environment (XIVLauncher or XIV on Mac)
+- A working **Dalamud** development environment (XIVLauncher, XIV on Mac, or XIVLauncher.Core on Linux)
 - **Git**
 
-The project targets `net10.0-windows` and references Dalamud API level 15. The Dalamud library path is resolved automatically from the csproj based on your OS:
+The project targets `net10.0-windows` and references Dalamud API level 15. It builds on Windows, macOS and Linux. The Dalamud library path is resolved automatically from the csproj based on your OS:
 
 - **Windows**: `%APPDATA%\XIVLauncher\addon\Hooks\dev\`
 - **macOS**: `~/Library/Application Support/XIV on Mac/dalamud/Hooks/dev/`
+- **Linux**: `~/.xlcore/dalamud/Hooks/dev/`
+
+If yours is elsewhere, set `DALAMUD_HOME` or pass `-p:DalamudLibPath=/path/to/Hooks/dev/` to `dotnet build`. Launch the game once with Dalamud first so it downloads these libraries.
+
+`make build` deploys to a per-OS plugin directory (see `make info`). Override it with `make build PLUGIN_DIR=/path/to/your/dev/plugin/folder`, and add that folder as a dev plugin location in Dalamud's settings if it isn't one already.
 
 ## Getting Started
 

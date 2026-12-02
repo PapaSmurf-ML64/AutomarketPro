@@ -17,15 +17,25 @@ BUILD_JSON = $(BUILD_DIR)/$(JSON_NAME)
 # Source files
 SOURCE_JSON = $(JSON_NAME)
 
-# Plugin installation directory (XIV on Mac) CHANGE IF NEEDED
-PLUGIN_DIR = ~/Library/Application\ Support/XIV\ on\ Mac/dalamud/Hooks/dev/plugins
-PLUGIN_DLL = $(PLUGIN_DIR)/$(DLL_NAME)
-PLUGIN_JSON = $(PLUGIN_DIR)/$(JSON_NAME)
+# Plugin installation directory, per OS. Override with: make build PLUGIN_DIR=/path/to/dir
+UNAME_S := $(shell uname -s 2>/dev/null)
+ifeq ($(UNAME_S),Darwin)
+PLUGIN_DIR ?= $(HOME)/Library/Application Support/XIV on Mac/dalamud/Hooks/dev/plugins
+else ifeq ($(UNAME_S),Linux)
+PLUGIN_DIR ?= $(HOME)/.xlcore/devPlugins/$(PROJECT_NAME)
+else
+PLUGIN_DIR ?= $(APPDATA)/XIVLauncher/devPlugins/$(PROJECT_NAME)
+endif
+# Files the plugin needs at runtime (main DLL plus its bundled dependencies)
+DEPLOY_FILES = $(DLL_NAME) ECommons.dll $(PROJECT_NAME).deps.json automarketlogo_icon_64.png
+
+# Rebuild when any source file changes, not just the entry point
+SOURCES := $(shell find . -name '*.cs' -not -path './bin/*' -not -path './obj/*') $(CSPROJ)
 
 # .NET build configuration
 CONFIGURATION = Debug
 
-.PHONY: all build clean deploy install help
+.PHONY: all build build-only clean deploy rebuild info package package-dev help
 
 # Default target
 all: build
@@ -37,7 +47,7 @@ build: $(BUILD_DLL) deploy
 	@echo "   Installed to: $(PLUGIN_DIR)"
 
 # Build the DLL
-$(BUILD_DLL): $(CSPROJ) AutomarketPro.cs
+$(BUILD_DLL): $(SOURCES)
 	@echo "🔨 Building $(PROJECT_NAME)..."
 	dotnet build -c $(CONFIGURATION)
 	@test -f $(BUILD_DLL) || (echo "❌ Build failed - DLL not found" && exit 1)
@@ -47,21 +57,17 @@ $(BUILD_JSON): $(SOURCE_JSON)
 	@cp $(SOURCE_JSON) $(BUILD_JSON)
 
 # Deploy files to plugin directory (requires build first)
-deploy: $(BUILD_DLL) $(PLUGIN_DIR)
-	@echo "📦 Deploying plugin files..."
-	@cp $(BUILD_DLL) $(PLUGIN_DLL)
-	@cp $(SOURCE_JSON) $(PLUGIN_JSON)
-	@if [ -f $(BUILD_DIR)/automarketlogo.webp ]; then \
-		cp $(BUILD_DIR)/automarketlogo.webp $(PLUGIN_DIR)/automarketlogo.webp; \
-		echo "   ✅ Copied automarketlogo.webp"; \
-	fi
-	@echo "   ✅ Copied $(DLL_NAME)"
-	@echo "   ✅ Copied $(JSON_NAME)"
-
-# Create plugin directory if it doesn't exist
-$(PLUGIN_DIR):
-	@echo "📁 Creating plugin directory..."
-	@mkdir -p $(PLUGIN_DIR)
+deploy: $(BUILD_DLL)
+	@echo "📦 Deploying plugin files to $(PLUGIN_DIR)..."
+	@mkdir -p "$(PLUGIN_DIR)"
+	@for f in $(DEPLOY_FILES); do \
+		if [ -f "$(BUILD_DIR)/$$f" ]; then \
+			cp "$(BUILD_DIR)/$$f" "$(PLUGIN_DIR)/$$f" && echo "   ✅ Copied $$f"; \
+		else \
+			echo "   ⚠️  $$f not found in $(BUILD_DIR)"; \
+		fi; \
+	done
+	@cp $(SOURCE_JSON) "$(PLUGIN_DIR)/$(JSON_NAME)" && echo "   ✅ Copied $(JSON_NAME)"
 
 # Clean build artifacts
 clean:
@@ -89,10 +95,10 @@ info:
 	else \
 		echo "  ❌ DLL not built yet. Run 'make build' first."; \
 	fi
-	@if [ -d $(PLUGIN_DIR) ]; then \
+	@if [ -d "$(PLUGIN_DIR)" ]; then \
 		echo ""; \
 		echo "Installed files:"; \
-		ls -lh $(PLUGIN_DIR)/$(PROJECT_NAME).* 2>/dev/null || echo "  No files installed"; \
+		ls -lh "$(PLUGIN_DIR)"/$(PROJECT_NAME).* 2>/dev/null || echo "  No files installed"; \
 	fi
 
 # Package plugin for release
@@ -184,4 +190,5 @@ help:
 	@echo ""
 	@echo "Plugin will be installed to:"
 	@echo "  $(PLUGIN_DIR)"
+	@echo "  (override with PLUGIN_DIR=..., Dalamud libs with DALAMUD_HOME=...)"
 
