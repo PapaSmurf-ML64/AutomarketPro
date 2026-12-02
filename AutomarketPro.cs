@@ -60,11 +60,9 @@ namespace AutomarketPro
             }
         }
         
+        // Errors and warnings are always logged; only routine Info messages depend on DebugLogsEnabled.
         private void LogError(string message, Exception? ex = null)
         {
-            if (!Configuration?.DebugLogsEnabled ?? false)
-                return;
-                
             try
             {
                 if (PluginLog != null)
@@ -80,9 +78,6 @@ namespace AutomarketPro
         
         private void LogWarning(string message)
         {
-            if (!Configuration?.DebugLogsEnabled ?? false)
-                return;
-                
             try
             {
                 if (PluginLog != null)
@@ -406,8 +401,7 @@ namespace AutomarketPro
                     MainWindow.ShowSettingsTab = true;
                     break;
                 default:
-                    PluginLog?.Warning($"[AutoMarket] Unknown command: {subCommand}");
-                    PluginLog?.Info("[AutoMarket] Available: start, stop, pause, summary, config");
+                    PrintChat($"[AutoMarket] Unknown command '{subCommand}'. Available: start, stop, pause, summary, config");
                     break;
             }
         }

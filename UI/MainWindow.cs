@@ -42,11 +42,10 @@ namespace AutomarketPro.UI
             Plugin?.PluginLog?.Info(message);
         }
         
+        // Errors and warnings always reach dalamud.log so failures can be diagnosed without debug mode.
+        // The Debug tab (DebugLog) and routine Info messages remain gated on DebugLogsEnabled.
         public void LogError(string message, Exception? ex = null)
         {
-            if (!Plugin?.Configuration?.DebugLogsEnabled ?? false)
-                return;
-                
             DebugLog($"[ERROR] {message}");
             if (ex != null)
                 Plugin?.PluginLog?.Error(ex, message);
@@ -56,9 +55,6 @@ namespace AutomarketPro.UI
         
         public void LogWarning(string message)
         {
-            if (!Plugin?.Configuration?.DebugLogsEnabled ?? false)
-                return;
-                
             DebugLog($"[WARN] {message}");
             Plugin?.PluginLog?.Warning(message);
         }
