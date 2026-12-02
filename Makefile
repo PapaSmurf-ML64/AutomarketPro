@@ -18,11 +18,13 @@ BUILD_JSON = $(BUILD_DIR)/$(JSON_NAME)
 SOURCE_JSON = $(JSON_NAME)
 
 # Plugin installation directory, per OS. Override with: make build PLUGIN_DIR=/path/to/dir
+# or set it in an untracked Makefile.local (e.g. PLUGIN_DIR = $(HOME)/DevPlugins/AutomarketPro).
+-include Makefile.local
 UNAME_S := $(shell uname -s 2>/dev/null)
 ifeq ($(UNAME_S),Darwin)
 PLUGIN_DIR ?= $(HOME)/Library/Application Support/XIV on Mac/dalamud/Hooks/dev/plugins
 else ifeq ($(UNAME_S),Linux)
-PLUGIN_DIR ?= $(HOME)/DevPlugins/$(PROJECT_NAME)
+PLUGIN_DIR ?= $(HOME)/.xlcore/devPlugins/$(PROJECT_NAME)
 else
 PLUGIN_DIR ?= $(APPDATA)/XIVLauncher/devPlugins/$(PROJECT_NAME)
 endif

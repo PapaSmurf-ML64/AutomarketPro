@@ -133,3 +133,6 @@ dist/*.zip
 # Lock files (optional - uncomment if you want to ignore them)
 # packages.lock.json
 
+
+# Local build overrides (see Makefile)
+Makefile.local
