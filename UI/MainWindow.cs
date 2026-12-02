@@ -1,4 +1,5 @@
 using System;
+using AutomarketPro.Core;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -170,6 +171,17 @@ namespace AutomarketPro.UI
         
         // Safe ImGui text helpers - use TextUnformatted like SamplePlugin does
         // TextUnformatted is safer for dynamic/interpolated strings
+        /// <summary>
+        /// DragInt that also clamps typed input: ImGui only enforces min/max while dragging, so a
+        /// Ctrl+click entry could otherwise store e.g. a negative delay.
+        /// </summary>
+        private static bool DragIntClamped(string label, ref int value, float speed, (int Min, int Max) range)
+        {
+            bool changed = ImGui.DragInt(label, ref value, speed, range.Min, range.Max);
+            value = Math.Clamp(value, range.Min, range.Max);
+            return changed;
+        }
+
         private static void SafeText(string? text)
         {
             if (string.IsNullOrEmpty(text))
@@ -705,17 +717,17 @@ namespace AutomarketPro.UI
                     ImGui.Separator();
 
                     var undercutAmount = config.UndercutAmount;
-                    if (ImGui.DragInt("Undercut Amount", ref undercutAmount, 1, 0, 10000))
+                    if (DragIntClamped("Undercut Amount", ref undercutAmount, 1, Configuration.UndercutRange))
                         config.UndercutAmount = undercutAmount;
 
                     var outlierThreshold = config.OutlierThresholdPercent;
-                    if (ImGui.DragInt("Outlier Price Threshold (%)", ref outlierThreshold, 1, 0, 100))
+                    if (DragIntClamped("Outlier Price Threshold (%)", ref outlierThreshold, 1, Configuration.OutlierRange))
                         config.OutlierThresholdPercent = outlierThreshold;
                     if (ImGui.IsItemHovered())
                         ImGui.SetTooltip("If the cheapest listing is below this % of the next cheapest, it is treated as\nan outlier and skipped. Set to 0 to always undercut the absolute lowest price.");
 
                     var minProfitThreshold = config.MinProfitThreshold;
-                    if (ImGui.DragInt("Min Profit Threshold", ref minProfitThreshold, 1, 0, 100000))
+                    if (DragIntClamped("Min Profit Threshold", ref minProfitThreshold, 1, Configuration.MinProfitRange))
                         config.MinProfitThreshold = minProfitThreshold;
 
                     var autoUndercut = config.AutoUndercut;
@@ -759,13 +771,13 @@ namespace AutomarketPro.UI
                         ImGui.SetTooltip("Vendor ALL items, even profitable ones");
 
                     var actionDelay = config.ActionDelay;
-                    if (ImGui.DragInt("Action Delay (ms)", ref actionDelay, 10, 100, 5000))
+                    if (DragIntClamped("Action Delay (ms)", ref actionDelay, 10, Configuration.ActionDelayRange))
                         config.ActionDelay = actionDelay;
                     if (ImGui.IsItemHovered())
                         ImGui.SetTooltip("Delay between automation actions");
 
                     var retainerDelay = config.RetainerDelay;
-                    if (ImGui.DragInt("Retainer Delay (ms)", ref retainerDelay, 10, 500, 10000))
+                    if (DragIntClamped("Retainer Delay (ms)", ref retainerDelay, 10, Configuration.RetainerDelayRange))
                         config.RetainerDelay = retainerDelay;
                     if (ImGui.IsItemHovered())
                         ImGui.SetTooltip("Delay between switching retainers");
@@ -800,7 +812,7 @@ namespace AutomarketPro.UI
                     {
                         ImGui.Indent();
                         var minDelay = config.AutoRepriceMinDelayMinutes;
-                        if (ImGui.DragInt("Min Delay (minutes)##repriceMin", ref minDelay, 1, 1, 60))
+                        if (DragIntClamped("Min Delay (minutes)##repriceMin", ref minDelay, 1, Configuration.RepriceDelayRange))
                         {
                             config.AutoRepriceMinDelayMinutes = minDelay;
                             if (config.AutoRepriceMaxDelayMinutes < minDelay)
@@ -808,7 +820,7 @@ namespace AutomarketPro.UI
                         }
 
                         var maxDelay = config.AutoRepriceMaxDelayMinutes;
-                        if (ImGui.DragInt("Max Delay (minutes)##repriceMax", ref maxDelay, 1, 1, 60))
+                        if (DragIntClamped("Max Delay (minutes)##repriceMax", ref maxDelay, 1, Configuration.RepriceDelayRange))
                         {
                             config.AutoRepriceMaxDelayMinutes = maxDelay;
                             if (config.AutoRepriceMinDelayMinutes > maxDelay)

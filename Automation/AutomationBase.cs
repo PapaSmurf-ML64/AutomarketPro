@@ -15,32 +15,8 @@ namespace AutomarketPro.Automation
             Plugin = plugin;
         }
 
-        protected async Task<bool> RunOnFrameworkThreadAsync(Func<bool> action)
-        {
-            try
-            {
-                bool result = false;
-                await Plugin.Framework.RunOnFrameworkThread(() =>
-                {
-                    if (Plugin.IsDisposing) return; // plugin unloading: don't touch the game
-                    try
-                    {
-                        result = action();
-                    }
-                    catch (Exception ex)
-                    {
-                        LogError?.Invoke("Error in UI operation", ex);
-                        result = false;
-                    }
-                });
-                return result;
-            }
-            catch (Exception ex)
-            {
-                LogError?.Invoke("Error running on framework thread", ex);
-                return false;
-            }
-        }
+        protected Task<bool> RunOnFrameworkThreadAsync(Func<bool> action)
+            => RunOnFrameworkThreadAsync(action, false);
 
         /// <summary>
         /// Runs a function on the framework thread and returns its value, or <paramref name="fallback"/>
@@ -150,27 +126,7 @@ namespace AutomarketPro.Automation
                 LogError?.Invoke($"[AutoMarket] {caller} accessed game memory off the framework thread", null);
         }
 
-        protected async Task RunOnFrameworkThreadAsync(Action action)
-        {
-            try
-            {
-                await Plugin.Framework.RunOnFrameworkThread(() =>
-                {
-                    if (Plugin.IsDisposing) return; // plugin unloading: don't touch the game
-                    try
-                    {
-                        action();
-                    }
-                    catch (Exception ex)
-                    {
-                        LogError?.Invoke("Error in UI operation", ex);
-                    }
-                });
-            }
-            catch (Exception ex)
-            {
-                LogError?.Invoke("Error running on framework thread", ex);
-            }
-        }
+        protected Task RunOnFrameworkThreadAsync(Action action)
+            => RunOnFrameworkThreadAsync(() => { action(); return true; }, false);
     }
 }

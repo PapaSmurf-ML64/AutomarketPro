@@ -104,8 +104,9 @@ namespace AutomarketPro.Services
                 if (config.ListOnlyMode)
                 {
                     // List Only Mode: List ALL items (profitable and unprofitable)
-                    itemsToList = Scanner.Items.ToList();
-                    Log($"[AutoMarket] List Only Mode enabled - will list all {itemsToList.Count} items");
+                    // Every item the market board accepts; vendor-only items can't be listed at all
+                    itemsToList = Scanner.Items.Where(i => i.CanBeListedOnMarketBoard).ToList();
+                    Log($"[AutoMarket] List Only Mode enabled - will list all {itemsToList.Count} marketable items");
                 }
                 else if (config.VendorOnlyMode)
                 {
@@ -145,8 +146,15 @@ namespace AutomarketPro.Services
                 StatusUpdate?.Invoke($"Processing {itemsToList.Count} to list, {itemsToVendor.Count} to vendor...");
                 
                 // Process retainers
-                await ProcessRetainers(itemsToList, itemsToVendor, cts.Token);
+                var (unlisted, unvendored) = await ProcessRetainers(itemsToList, itemsToVendor, cts.Token);
                 cts.Token.ThrowIfCancellationRequested();
+                if (unlisted.Count > 0)
+                {
+                    Log($"[AutoMarket] Not listed (no retainer had a free listing slot or listing failed): {string.Join(", ", unlisted.Select(i => $"{i.ItemName} x{i.Quantity}"))}");
+                    Plugin.PrintChat($"[AutoMarket] {unlisted.Count} item(s) could not be listed: your retainers are out of listing slots.");
+                }
+                if (unvendored.Count > 0)
+                    Log($"[AutoMarket] Not vendored: {string.Join(", ", unvendored.Select(i => i.ItemName))}");
                 
                 // Summary
                 Log($"[AutoMarket] Cycle complete!");
@@ -185,7 +193,9 @@ namespace AutomarketPro.Services
             }
         }
         
-        private async Task ProcessRetainers(List<ScannedItem> profitable, List<ScannedItem> unprofitable, CancellationToken token)
+        /// <returns>The items still waiting to be listed / vendored when the retainers ran out.</returns>
+        private async Task<(List<ScannedItem> Unlisted, List<ScannedItem> Unvendored)> ProcessRetainers(
+            List<ScannedItem> profitable, List<ScannedItem> unprofitable, CancellationToken token)
         {
             // Get number of retainers from game
             int retainerCount = RetainerInteraction.GetRetainerCount();
@@ -193,7 +203,7 @@ namespace AutomarketPro.Services
             if (retainerCount == 0)
             {
                 LogError("[AutoMarket] No retainers found or unable to access retainer list!");
-                return;
+                return (profitable, unprofitable);
             }
             
             Log($"[AutoMarket] Found {retainerCount} retainers to process");
@@ -214,6 +224,8 @@ namespace AutomarketPro.Services
                 
                 await Task.Delay((int)(Plugin.Configuration.RetainerDelay * 1.1), token);
             }
+            
+            return (profitableQueue.ToList(), unprofitableQueue.ToList());
         }
         
         private async Task SimulateRetainerInteraction(int retainerIndex, Queue<ScannedItem> profitable, Queue<ScannedItem> unprofitable, CancellationToken token)

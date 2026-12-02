@@ -265,6 +265,8 @@ namespace AutomarketPro
             {
                 Configuration = PluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
                 Configuration.Initialize(PluginInterface);
+                if (Configuration.Sanitize())
+                    Configuration.Save();
                 
                 if (Scanner == null)
                 {

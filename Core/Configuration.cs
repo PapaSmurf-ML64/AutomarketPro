@@ -63,6 +63,37 @@ namespace AutomarketPro.Core
             pluginInterface?.SavePluginConfig(this);
         }
         
+        // Allowed ranges for the numeric settings: the UI clamps to these and Sanitize() enforces them
+        // on load, so a hand-edited or old config can't feed a negative delay or undercut to automation.
+        public static readonly (int Min, int Max) UndercutRange = (0, 10000);
+        public static readonly (int Min, int Max) OutlierRange = (0, 100);
+        public static readonly (int Min, int Max) MinProfitRange = (0, 100000);
+        public static readonly (int Min, int Max) ActionDelayRange = (100, 5000);
+        public static readonly (int Min, int Max) RetainerDelayRange = (500, 10000);
+        public static readonly (int Min, int Max) RepriceDelayRange = (1, 60);
+
+        /// <summary>Clamps every numeric setting into its allowed range. Returns true if anything changed.</summary>
+        public bool Sanitize()
+        {
+            static int Clamp(int v, (int Min, int Max) r) => Math.Clamp(v, r.Min, r.Max);
+            var before = (UndercutAmount, OutlierThresholdPercent, MinProfitThreshold, ActionDelay, RetainerDelay,
+                          AutoRepriceMinDelayMinutes, AutoRepriceMaxDelayMinutes, ListOnlyMode, VendorOnlyMode);
+            UndercutAmount = Clamp(UndercutAmount, UndercutRange);
+            OutlierThresholdPercent = Clamp(OutlierThresholdPercent, OutlierRange);
+            MinProfitThreshold = Clamp(MinProfitThreshold, MinProfitRange);
+            ActionDelay = Clamp(ActionDelay, ActionDelayRange);
+            RetainerDelay = Clamp(RetainerDelay, RetainerDelayRange);
+            AutoRepriceMinDelayMinutes = Clamp(AutoRepriceMinDelayMinutes, RepriceDelayRange);
+            AutoRepriceMaxDelayMinutes = Clamp(AutoRepriceMaxDelayMinutes, RepriceDelayRange);
+            if (AutoRepriceMaxDelayMinutes < AutoRepriceMinDelayMinutes)
+                AutoRepriceMaxDelayMinutes = AutoRepriceMinDelayMinutes;
+            if (ListOnlyMode && VendorOnlyMode)
+                VendorOnlyMode = false; // mutually exclusive
+            var after = (UndercutAmount, OutlierThresholdPercent, MinProfitThreshold, ActionDelay, RetainerDelay,
+                         AutoRepriceMinDelayMinutes, AutoRepriceMaxDelayMinutes, ListOnlyMode, VendorOnlyMode);
+            return before != after;
+        }
+
         public void ResetToDefaults()
         {
             UndercutAmount = 1;
