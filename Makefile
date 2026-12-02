@@ -22,7 +22,7 @@ UNAME_S := $(shell uname -s 2>/dev/null)
 ifeq ($(UNAME_S),Darwin)
 PLUGIN_DIR ?= $(HOME)/Library/Application Support/XIV on Mac/dalamud/Hooks/dev/plugins
 else ifeq ($(UNAME_S),Linux)
-PLUGIN_DIR ?= $(HOME)/.xlcore/devPlugins/$(PROJECT_NAME)
+PLUGIN_DIR ?= $(HOME)/DevPlugins/$(PROJECT_NAME)
 else
 PLUGIN_DIR ?= $(APPDATA)/XIVLauncher/devPlugins/$(PROJECT_NAME)
 endif
