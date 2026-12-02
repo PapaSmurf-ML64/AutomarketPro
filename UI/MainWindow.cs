@@ -258,9 +258,10 @@ namespace AutomarketPro.UI
             };
         }
         
-        // The DLL is stamped with the manifest's AssemblyVersion at build time
+        // The DLL is stamped with the manifest's AssemblyVersion at build time. Shown in full
+        // (e.g. 1.5.0.0) to match the version Dalamud's plugin installer displays.
         private static readonly string VersionLabel =
-            typeof(MainWindow).Assembly.GetName().Version is { } v ? $"v{v.Major}.{v.Minor}.{v.Build}" : "";
+            typeof(MainWindow).Assembly.GetName().Version is { } v ? $"v{v}" : "";
 
         private void OnStatusUpdate(string status) => AutomationStatus = string.IsNullOrEmpty(status) ? "Ready" : status;
 
