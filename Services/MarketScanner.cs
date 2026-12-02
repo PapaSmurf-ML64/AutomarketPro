@@ -24,6 +24,8 @@ namespace AutomarketPro.Services
         private bool IsScanning = false;
         private CancellationTokenSource? CancelToken;
         private string? CachedWorldName = null;
+        // Data center of the current world, read from the game's World sheet (not a hard-coded table)
+        private string? CachedDataCenterName = null;
         // Hashmap to cache lowest data center prices per item ID + HQ status (only used when DataCenterScan is enabled)
         // Key: (ItemId, IsHQ) -> Value: lowest price
         private Dictionary<(uint ItemId, bool IsHQ), uint> DataCenterPriceCache = new Dictionary<(uint ItemId, bool IsHQ), uint>();
@@ -43,12 +45,13 @@ namespace AutomarketPro.Services
                     return CachedWorldName;
                     
                 // Try to get it fresh if not cached
-                var worldName = GetWorldNameOnMainThread();
-                if (!string.IsNullOrEmpty(worldName))
+                var location = GetWorldLocationOnMainThread();
+                if (location != null)
                 {
-                    CachedWorldName = worldName;
+                    CachedWorldName = location.Value.World;
+                    CachedDataCenterName = location.Value.DataCenter;
                 }
-                return worldName;
+                return location?.World;
             }
         }
         
@@ -74,9 +77,18 @@ namespace AutomarketPro.Services
             Plugin?.MainWindow?.LogWarning(message);
         }
         
+        /// <summary>
+        /// Refreshes the cached world and data center from the player's current world. Framework thread only.
+        /// Keeps the previous values if the player isn't available.
+        /// </summary>
         public void CacheWorldName()
         {
-            CachedWorldName = GetWorldNameOnMainThread();
+            var location = GetWorldLocationOnMainThread();
+            if (location != null)
+            {
+                CachedWorldName = location.Value.World;
+                CachedDataCenterName = location.Value.DataCenter;
+            }
         }
         
         public async Task<bool> StartScanning()
@@ -119,10 +131,16 @@ namespace AutomarketPro.Services
                     // Don't return false - let the scan attempt proceed, it will fail gracefully if inventory isn't accessible
                 }
                 
-                if (string.IsNullOrEmpty(CachedWorldName))
+                // Refresh every scan so data center travel / world visits are picked up.
+                // Reads the local player object - must happen on the framework thread.
+                await Plugin.Framework.RunOnFrameworkThread(CacheWorldName);
+                
+                if (string.IsNullOrEmpty(CachedWorldName) || string.IsNullOrEmpty(CachedDataCenterName))
                 {
-                    // Reads the local player object - must happen on the framework thread
-                    await Plugin.Framework.RunOnFrameworkThread(CacheWorldName);
+                    // Never guess a world: prices from the wrong region would drive wrong list/vendor decisions
+                    LogError("[AutoMarket] [SCAN] Could not determine your current world - scan aborted");
+                    Plugin?.PrintChat("[AutoMarket] Could not determine your current world. Make sure you are logged in, then try again.");
+                    return false;
                 }
                 
                 IsScanning = true;
@@ -303,119 +321,58 @@ namespace AutomarketPro.Services
             }
         }
         
-        private string? GetWorldNameOnMainThread()
+        /// <summary>
+        /// Reads the player's current world (the one they are standing on, which is the market they
+        /// sell to) and its data center from the game's World sheet. Returns null if unavailable.
+        /// Framework thread only.
+        /// </summary>
+        private (string World, string DataCenter)? GetWorldLocationOnMainThread()
         {
-            // Never read game objects off the framework thread; fall back to the cached value
+            // Never read game objects off the framework thread
             if (!Plugin.Framework.IsInFrameworkUpdateThread)
             {
-                LogWarning("[AutoMarket] GetWorldNameOnMainThread called off the framework thread");
-                return CachedWorldName;
+                LogWarning("[AutoMarket] GetWorldLocationOnMainThread called off the framework thread");
+                return null;
             }
             
             try
             {
                 unsafe
                 {
-                    var localPlayer = (FFXIVClientStructs.FFXIV.Client.Game.Character.Character*)
-                        FFXIVClientStructs.FFXIV.Client.Game.Object.GameObjectManager.Instance()->Objects.IndexSorted[0].Value;
-                    if (localPlayer != null && localPlayer->CurrentWorld != 0 && Plugin.DataManager != null)
+                    var objectManager = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObjectManager.Instance();
+                    if (objectManager == null || Plugin.DataManager == null)
+                        return null;
+                    
+                    var localPlayer = (FFXIVClientStructs.FFXIV.Client.Game.Character.Character*)objectManager->Objects.IndexSorted[0].Value;
+                    if (localPlayer == null || localPlayer->CurrentWorld == 0)
+                        return null;
+                    
+                    var worldSheet = Plugin.DataManager.GetExcelSheet<Lumina.Excel.Sheets.World>();
+                    if (worldSheet == null || !worldSheet.TryGetRow(localPlayer->CurrentWorld, out var world))
+                        return null;
+                    
+                    var worldName = world.Name.ToString();
+                    var dataCenterName = world.DataCenter.ValueNullable?.Name.ToString();
+                    if (string.IsNullOrEmpty(worldName) || string.IsNullOrEmpty(dataCenterName))
                     {
-                        var worldSheet = Plugin.DataManager.GetExcelSheet<Lumina.Excel.Sheets.World>();
-                        if (worldSheet != null)
-                        {
-                            var world = worldSheet.GetRow(localPlayer->CurrentWorld);
-                            if (world.RowId != 0)
-                                return world.Name.ToString();
-                        }
+                        LogWarning($"[AutoMarket] World {localPlayer->CurrentWorld} has no name or data center in the World sheet");
+                        return null;
                     }
+                    
+                    return (worldName, dataCenterName);
                 }
             }
             catch (Exception ex)
             {
                 LogError($"[AutoMarket] [SCAN] Error getting world: {ex.Message}", ex);
+                return null;
             }
-
-            return "Excalibur";
-        }
-        
-        /// <summary>
-        /// Gets the data center name from a world name.
-        /// Returns the data center name for Universalis API usage.
-        /// </summary>
-        private string GetDataCenterFromWorld(string worldName)
-        {
-            // Mapping of world names to data center names (as used by Universalis API)
-            var worldToDataCenter = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-            {
-                // Aether (NA)
-                { "Adamantoise", "Aether" }, { "Cactuar", "Aether" }, { "Faerie", "Aether" },
-                { "Gilgamesh", "Aether" }, { "Jenova", "Aether" }, { "Midgardsormr", "Aether" },
-                { "Sargatanas", "Aether" }, { "Siren", "Aether" },
-                
-                // Primal (NA)
-                { "Behemoth", "Primal" }, { "Excalibur", "Primal" }, { "Exodus", "Primal" },
-                { "Famfrit", "Primal" }, { "Hyperion", "Primal" }, { "Lamia", "Primal" },
-                { "Leviathan", "Primal" }, { "Ultros", "Primal" },
-                
-                // Crystal (NA)
-                { "Balmung", "Crystal" }, { "Brynhildr", "Crystal" }, { "Coeurl", "Crystal" },
-                { "Diabolos", "Crystal" }, { "Goblin", "Crystal" }, { "Malboro", "Crystal" },
-                { "Mateus", "Crystal" }, { "Zalera", "Crystal" },
-                
-                // Chaos (EU)
-                { "Cerberus", "Chaos" }, { "Louisoix", "Chaos" }, { "Moogle", "Chaos" },
-                { "Omega", "Chaos" }, { "Phantom", "Chaos" }, { "Ragnarok", "Chaos" },
-                { "Sagittarius", "Chaos" }, { "Spriggan", "Chaos" },
-                
-                // Light (EU)
-                { "Alpha", "Light" }, { "Lich", "Light" }, { "Odin", "Light" },
-                { "Phoenix", "Light" }, { "Raiden", "Light" }, { "Shiva", "Light" },
-                { "Twintania", "Light" }, { "Zodiark", "Light" },
-                
-                // Elemental (JP)
-                { "Aegis", "Elemental" }, { "Atomos", "Elemental" }, { "Carbuncle", "Elemental" },
-                { "Garuda", "Elemental" }, { "Gungnir", "Elemental" }, { "Kujata", "Elemental" },
-                { "Ramuh", "Elemental" }, { "Tonberry", "Elemental" }, { "Typhon", "Elemental" },
-                { "Unicorn", "Elemental" },
-                
-                // Gaia (JP)
-                { "Alexander", "Gaia" }, { "Bahamut", "Gaia" }, { "Durandal", "Gaia" },
-                { "Fenrir", "Gaia" }, { "Ifrit", "Gaia" }, { "Ridill", "Gaia" },
-                { "Tiamat", "Gaia" }, { "Ultima", "Gaia" }, { "Valefor", "Gaia" },
-                { "Yojimbo", "Gaia" }, { "Zeromus", "Gaia" },
-                
-                // Mana (JP)
-                { "Anima", "Mana" }, { "Asura", "Mana" }, { "Chocobo", "Mana" },
-                { "Hades", "Mana" }, { "Ixion", "Mana" }, { "Masamune", "Mana" },
-                { "Pandaemonium", "Mana" }, { "Shinryu", "Mana" }, { "Titan", "Mana" },
-                
-                // Meteor (JP)
-                { "Belias", "Meteor" }, { "Mandragora", "Meteor" },
-                
-                // Materia (OCE)
-                { "Bismarck", "Materia" }, { "Ravana", "Materia" }, { "Sephirot", "Materia" },
-                { "Sophia", "Materia" }, { "Zurvan", "Materia" },
-                
-                // Dynamis (NA)
-                { "Halicarnassus", "Dynamis" }, { "Maduin", "Dynamis" }, { "Marilith", "Dynamis" },
-                { "Seraph", "Dynamis" }
-            };
-            
-            if (worldToDataCenter.TryGetValue(worldName, out var dataCenter))
-            {
-                return dataCenter;
-            }
-            
-            // Fallback: if world not found, try to return a default based on common patterns
-            // For unknown worlds, default to "Aether" (most common NA data center)
-            LogWarning($"[AutoMarket] Unknown world '{worldName}', defaulting to 'Aether' data center");
-            return "Aether";
         }
         
         private async Task FetchMarketPrices(List<ScannedItem> items, CancellationToken cancelToken)
         {
             if (Plugin.Configuration.DataCenterScan)
-                Log($"[AutoMarket] Using data center scan mode: {GetDataCenterFromWorld(CachedWorldName ?? "Excalibur")}");
+                Log($"[AutoMarket] Using data center scan mode: {CachedDataCenterName}");
 
             foreach (var item in items)
             {
@@ -456,12 +413,19 @@ namespace AutomarketPro.Services
                 }
                 
                 item.PriceFetchFailed = false;
-                string world = CachedWorldName ?? "Excalibur";
                 bool useDataCenter = Plugin.Configuration.DataCenterScan;
-                string location = useDataCenter ? GetDataCenterFromWorld(world) : world;
+                string? location = useDataCenter ? CachedDataCenterName : CachedWorldName;
+                if (string.IsNullOrEmpty(location))
+                {
+                    // World unknown (e.g. called before any scan) - don't guess another region's prices
+                    LogError($"[AutoMarket] Current world unknown - cannot fetch price for item {item.ItemId}");
+                    item.MarketPrice = 0;
+                    item.PriceFetchFailed = true;
+                    return;
+                }
                 
                 var hqParam = item.IsHQ ? "?hq=1" : "";
-                var url = $"https://universalis.app/api/v2/{location}/{item.ItemId}{hqParam}";
+                var url = $"https://universalis.app/api/v2/{Uri.EscapeDataString(location)}/{item.ItemId}{hqParam}";
                 
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancelToken);
                 cts.CancelAfter(TimeSpan.FromSeconds(10));
