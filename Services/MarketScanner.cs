@@ -118,7 +118,8 @@ namespace AutomarketPro.Services
                 
                 if (string.IsNullOrEmpty(CachedWorldName))
                 {
-                    CacheWorldName();
+                    // Reads the local player object - must happen on the framework thread
+                    await Plugin.Framework.RunOnFrameworkThread(CacheWorldName);
                 }
                 
                 IsScanning = true;
@@ -305,6 +306,13 @@ namespace AutomarketPro.Services
         
         private string? GetWorldNameOnMainThread()
         {
+            // Never read game objects off the framework thread; fall back to the cached value
+            if (!Plugin.Framework.IsInFrameworkUpdateThread)
+            {
+                LogWarning("[AutoMarket] GetWorldNameOnMainThread called off the framework thread");
+                return CachedWorldName;
+            }
+            
             try
             {
                 unsafe

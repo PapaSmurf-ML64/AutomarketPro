@@ -21,35 +21,26 @@ namespace AutomarketPro.Automation
         public RetainerInteraction(AutomarketProPlugin plugin) : base(plugin) { }
 
         /// <summary>
-        /// Safely gets RetainerManager with retry logic (up to 5 attempts).
-        /// Returns null if all attempts fail.
+        /// Gets RetainerManager. Framework thread only.
         /// </summary>
         private unsafe RetainerManager* GetRetainerManagerSafe()
         {
-            for (int attempt = 0; attempt < 5; attempt++)
-            {
-                try
-                {
-                    var manager = RetainerManager.Instance();
-                    if (manager != null)
-                    {
-                        return manager;
-                    }
-                }
-                catch
-                {
-                    // Continue to next attempt
-                }
-                
-                if (attempt < 4)
-                {
-                    System.Threading.Thread.Sleep(10); // Small delay between attempts
-                }
-            }
-            return null;
+            AssertFrameworkThread(nameof(GetRetainerManagerSafe));
+            try { return RetainerManager.Instance(); }
+            catch { return null; }
         }
 
-        public unsafe int GetRetainerCount()
+        /// <summary>
+        /// Number of valid retainers. Safe to call from any thread: the read is marshalled to the framework thread.
+        /// </summary>
+        public int GetRetainerCount() => RunOnFrameworkThreadSync(GetRetainerCountCore, 0);
+
+        /// <summary>
+        /// Current market listing count for a retainer. Safe to call from any thread.
+        /// </summary>
+        public int GetRetainerMarketItemCount(int retainerIndex) => RunOnFrameworkThreadSync(() => GetRetainerMarketItemCountCore(retainerIndex), 0);
+
+        private unsafe int GetRetainerCountCore()
         {
             try
             {
@@ -57,7 +48,7 @@ namespace AutomarketPro.Automation
                 var retainerManager = GetRetainerManagerSafe();
                 if (retainerManager == null)
                 {
-                    LogError?.Invoke("[AutoMarket] RetainerManager is null after retries", null);
+                    LogError?.Invoke("[AutoMarket] RetainerManager is null", null);
                     return 0;
                 }
                 
@@ -107,14 +98,14 @@ namespace AutomarketPro.Automation
         /// Gets the current number of items listed on the market board for a specific retainer.
         /// Uses RetainerManager.MarketItemCount.
         /// </summary>
-        public unsafe int GetRetainerMarketItemCount(int retainerIndex)
+        private unsafe int GetRetainerMarketItemCountCore(int retainerIndex)
         {
             try
             {
                 var retainerManager = GetRetainerManagerSafe();
                 if (retainerManager == null)
                 {
-                    LogError?.Invoke("[AutoMarket] RetainerManager is null after retries", null);
+                    LogError?.Invoke("[AutoMarket] RetainerManager is null", null);
                     return 0;
                 }
                 

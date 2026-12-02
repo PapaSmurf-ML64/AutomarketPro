@@ -32,130 +32,156 @@ namespace AutomarketPro.Automation
 
         public ItemListing(AutomarketPro.AutomarketProPlugin plugin) : base(plugin) { }
 
-        /// <summary>
-        /// Safely gets InventoryManager with retry logic (up to 5 attempts).
-        /// Returns null if all attempts fail.
-        /// </summary>
+        // ------------------------------------------------------------------
+        // Game-memory accessors. These must only be called on the framework
+        // thread (inside RunOnFrameworkThreadAsync). The old versions retried
+        // with Thread.Sleep, which only masked off-thread races.
+        // ------------------------------------------------------------------
+
         private unsafe InventoryManager* GetInventoryManagerSafe()
         {
-            for (int attempt = 0; attempt < 5; attempt++)
-            {
-                try
-                {
-                    var manager = InventoryManager.Instance();
-                    if (manager != null)
-                    {
-                        return manager;
-                    }
-                }
-                catch
-                {
-                    // Continue to next attempt
-                }
-                
-                if (attempt < 4)
-                {
-                    System.Threading.Thread.Sleep(10); // Small delay between attempts
-                }
-            }
-            return null;
+            AssertFrameworkThread(nameof(GetInventoryManagerSafe));
+            try { return InventoryManager.Instance(); }
+            catch { return null; }
         }
 
-        /// <summary>
-        /// Safely gets AgentInventoryContext with retry logic (up to 5 attempts).
-        /// Returns null if all attempts fail.
-        /// </summary>
         private unsafe AgentInventoryContext* GetAgentInventoryContextSafe()
         {
-            for (int attempt = 0; attempt < 5; attempt++)
-            {
-                try
-                {
-                    var agent = AgentInventoryContext.Instance();
-                    if (agent != null)
-                    {
-                        return agent;
-                    }
-                }
-                catch
-                {
-                    // Continue to next attempt
-                }
-                
-                if (attempt < 4)
-                {
-                    System.Threading.Thread.Sleep(10); // Small delay between attempts
-                }
-            }
-            return null;
+            AssertFrameworkThread(nameof(GetAgentInventoryContextSafe));
+            try { return AgentInventoryContext.Instance(); }
+            catch { return null; }
         }
 
-
-
-        /// <summary>
-        /// Safely gets an inventory container with re-validation. Re-validates InventoryManager before each attempt.
-        /// Use this when the operation happens after a delay or in a loop where the pointer might become stale.
-        /// </summary>
-        private unsafe FFXIVClientStructs.FFXIV.Client.Game.InventoryContainer* GetInventoryContainerSafe(InventoryType inventoryType, int maxAttempts = 5)
+        private unsafe FFXIVClientStructs.FFXIV.Client.Game.InventoryContainer* GetInventoryContainerSafe(InventoryType inventoryType)
         {
-            for (int attempt = 0; attempt < maxAttempts; attempt++)
-            {
-                try
-                {
-                    var inventoryManager = GetInventoryManagerSafe();
-                    if (inventoryManager != null)
-                    {
-                        var container = inventoryManager->GetInventoryContainer(inventoryType);
-                        if (container != null)
-                        {
-                            return container;
-                        }
-                    }
-                }
-                catch
-                {
-                    // Continue to next attempt
-                }
-                
-                if (attempt < maxAttempts - 1)
-                {
-                    System.Threading.Thread.Sleep(10);
-                }
-            }
-            return null;
+            var inventoryManager = GetInventoryManagerSafe();
+            if (inventoryManager == null) return null;
+            try { return inventoryManager->GetInventoryContainer(inventoryType); }
+            catch { return null; }
+        }
+
+        private unsafe FFXIVClientStructs.FFXIV.Client.Game.InventoryItem* GetInventorySlotSafe(InventoryType inventoryType, int slot)
+        {
+            var container = GetInventoryContainerSafe(inventoryType);
+            if (container == null || slot < 0 || slot >= container->Size) return null;
+            try { return container->GetInventorySlot(slot); }
+            catch { return null; }
         }
 
         /// <summary>
-        /// Safely gets an inventory slot with re-validation. Re-validates InventoryManager and Container before each attempt.
-        /// Use this when the operation happens after a delay or in a loop where the pointer might become stale.
+        /// Returns the quantity of <paramref name="itemId"/> in the given slot (0 if empty or a different item).
+        /// Reads on the framework thread.
         /// </summary>
-        private unsafe FFXIVClientStructs.FFXIV.Client.Game.InventoryItem* GetInventorySlotSafe(InventoryType inventoryType, int slot, int maxAttempts = 5)
+        private Task<int> GetSlotQuantityAsync(uint itemId, InventoryType inventoryType, int slot)
         {
-            for (int attempt = 0; attempt < maxAttempts; attempt++)
+            return RunOnFrameworkThreadAsync(() =>
             {
-                try
+                unsafe
                 {
-                    var container = GetInventoryContainerSafe(inventoryType, 1); // Get container with single attempt (we're already retrying)
-                    if (container != null && slot >= 0 && slot < container->Size)
+                    var slotItem = GetInventorySlotSafe(inventoryType, slot);
+                    return slotItem != null && slotItem->ItemId == itemId ? (int)slotItem->Quantity : 0;
+                }
+            }, 0);
+        }
+
+        private Task<(InventoryType type, int slot)> FindNextStackOfItemAsync(ScannedItem item, InventoryType afterType, int afterSlot)
+            => RunOnFrameworkThreadAsync(() => FindNextStackOfItem(item, afterType, afterSlot), (InventoryType.Inventory1, -1));
+
+        /// <summary>
+        /// Returns true if the named addon exists, is ready and visible. Checked on the framework thread.
+        /// </summary>
+        private Task<bool> IsAddonVisibleAsync(string addonName, bool requireVisible = true)
+        {
+            return RunOnFrameworkThreadAsync(() =>
+            {
+                unsafe
+                {
+                    return ECommons.GenericHelpers.TryGetAddonByName<AtkUnitBase>(addonName, out var addon)
+                        && addon != null
+                        && ECommons.GenericHelpers.IsAddonReady(addon)
+                        && (!requireVisible || addon->IsVisible);
+                }
+            }, false);
+        }
+
+        /// <summary>
+        /// Polls (on the framework thread) until the named addon is ready and visible.
+        /// </summary>
+        private async Task<bool> WaitForAddonAsync(string addonName, int attempts, int delayMs, CancellationToken token, bool requireVisible = true)
+        {
+            for (int i = 0; i < attempts && !token.IsCancellationRequested; i++)
+            {
+                await Task.Delay(delayMs, token);
+                if (await IsAddonVisibleAsync(addonName, requireVisible)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Closes the named addon if it is open. Returns true if it was closed. Runs on the framework thread.
+        /// </summary>
+        private Task<bool> CloseAddonIfOpenAsync(string addonName)
+        {
+            return RunOnFrameworkThreadAsync(() =>
+            {
+                unsafe
+                {
+                    if (ECommons.GenericHelpers.TryGetAddonByName<AtkUnitBase>(addonName, out var addon) && addon != null)
                     {
-                        var slotItem = container->GetInventorySlot(slot);
-                        if (slotItem != null)
+                        addon->Close(true);
+                        return true;
+                    }
+                    return false;
+                }
+            }, false);
+        }
+
+        /// <summary>
+        /// Clicks "Yes" on a visible SelectYesno dialog. Returns true if one was clicked. Runs on the framework thread.
+        /// </summary>
+        private Task<bool> ClickSelectYesnoIfVisibleAsync()
+        {
+            return RunOnFrameworkThreadAsync(() =>
+            {
+                unsafe
+                {
+                    if (ECommons.GenericHelpers.TryGetAddonByName<AtkUnitBase>("SelectYesno", out var yesnoAddon)
+                        && yesnoAddon != null
+                        && yesnoAddon->IsVisible
+                        && ECommons.GenericHelpers.IsAddonReady(yesnoAddon))
+                    {
+                        ECommons.Automation.Callback.Fire(yesnoAddon, true, 0);
+                        return true;
+                    }
+                    return false;
+                }
+            }, false);
+        }
+
+        /// <summary>
+        /// Reads the market listing count for the Nth valid retainer from RetainerManager, on the framework thread.
+        /// </summary>
+        private Task<int> ReadRetainerMarketItemCountAsync(int retainerIndex)
+        {
+            return RunOnFrameworkThreadAsync(() =>
+            {
+                unsafe
+                {
+                    var retainerManager = FFXIVClientStructs.FFXIV.Client.Game.RetainerManager.Instance();
+                    if (retainerManager == null) return 0;
+                    int validIndex = 0;
+                    for (int i = 0; i < retainerManager->Retainers.Length; i++)
+                    {
+                        var r = retainerManager->Retainers[i];
+                        if (r.RetainerId != 0 && r.Name[0] != 0)
                         {
-                            return slotItem;
+                            if (validIndex == retainerIndex) return (int)r.MarketItemCount;
+                            validIndex++;
                         }
                     }
+                    return 0;
                 }
-                catch
-                {
-                    // Continue to next attempt
-                }
-                
-                if (attempt < maxAttempts - 1)
-                {
-                    System.Threading.Thread.Sleep(10);
-                }
-            }
-            return null;
+            }, 0);
         }
 
 
@@ -193,36 +219,21 @@ namespace AutomarketPro.Automation
                     
                     // Check actual quantity in current slot before calculating batch quantity
                     // Use safe wrapper to re-validate pointer (may have changed since last check)
-                    int actualSlotQuantity = 0;
-                    unsafe
-                    {
-                        var slotItem = GetInventorySlotSafe(currentInventoryType, currentInventorySlot);
-                        if (slotItem != null && slotItem->ItemId == item.ItemId)
-                        {
-                            actualSlotQuantity = slotItem->Quantity;
-                        }
-                    }
+                    int actualSlotQuantity = await GetSlotQuantityAsync(item.ItemId, currentInventoryType, currentInventorySlot);
                     
                     // If current slot is empty, find the next stack
                     if (actualSlotQuantity <= 0)
                     {
                         Log?.Invoke($"[AutoMarket] Current slot ({currentInventoryType} slot {currentInventorySlot}) is empty. Finding next stack of {item.ItemName}...");
-                        var (foundType, foundSlot) = FindNextStackOfItem(item, currentInventoryType, currentInventorySlot);
+                        var (foundType, foundSlot) = await FindNextStackOfItemAsync(item, currentInventoryType, currentInventorySlot);
                         if (foundSlot >= 0)
                         {
                             currentInventoryType = foundType;
                             currentInventorySlot = foundSlot;
                             Log?.Invoke($"[AutoMarket] Found next stack at {currentInventoryType} slot {currentInventorySlot}");
                             
-                            // Re-check quantity in the new slot - use safe wrapper to re-validate
-                            unsafe
-                            {
-                                var slotItem = GetInventorySlotSafe(currentInventoryType, currentInventorySlot);
-                                if (slotItem != null && slotItem->ItemId == item.ItemId)
-                                {
-                                    actualSlotQuantity = slotItem->Quantity;
-                                }
-                            }
+                            // Re-check quantity in the new slot
+                            actualSlotQuantity = await GetSlotQuantityAsync(item.ItemId, currentInventoryType, currentInventorySlot);
                         }
                         else
                         {
@@ -489,21 +500,13 @@ namespace AutomarketPro.Automation
                         
                         // Verify current slot still has items, if not find next stack
                         // Use safe wrapper to re-validate pointer after delay
-                        bool slotDepleted = false;
-                        unsafe
-                        {
-                            var slotItem = GetInventorySlotSafe(currentInventoryType, currentInventorySlot);
-                            if (slotItem == null || slotItem->ItemId != item.ItemId || slotItem->Quantity <= 0)
-                            {
-                                slotDepleted = true;
-                            }
-                        }
+                        bool slotDepleted = await GetSlotQuantityAsync(item.ItemId, currentInventoryType, currentInventorySlot) <= 0;
                         
                         if (slotDepleted)
                         {
                             // Current slot is depleted, find next stack
                             Log?.Invoke($"[AutoMarket] Current slot ({currentInventoryType} slot {currentInventorySlot}) is depleted. Finding next stack...");
-                            var (foundType, foundSlot) = FindNextStackOfItem(item, currentInventoryType, currentInventorySlot);
+                            var (foundType, foundSlot) = await FindNextStackOfItemAsync(item, currentInventoryType, currentInventorySlot);
                             if (foundSlot >= 0)
                             {
                                 currentInventoryType = foundType;
@@ -690,66 +693,15 @@ namespace AutomarketPro.Automation
                     await Task.Delay(110, token); // Small delay after closing
                 }
                 
-                // Step 3: Verify inventory state
-                bool inventoryValid = false;
-                unsafe
+                // Step 3: Verify the slot still holds the item (read on the framework thread)
+                if (slot < 0 || await GetSlotQuantityAsync(item.ItemId, inventoryType, slot) <= 0)
                 {
-                    var inventoryManager = GetInventoryManagerSafe();
-                    if (inventoryManager == null)
-                    {
-                        LogError?.Invoke("[AutoMarket] InventoryManager is null after retries", null);
-                        return false;
-                    }
-                    
-                    // Verify the slot has the correct item
-                    var container = inventoryManager->GetInventoryContainer(inventoryType);
-                    if (container == null)
-                    {
-                        LogError?.Invoke($"[AutoMarket] Container {inventoryType} is null", null);
-                        return false;
-                    }
-                    
-                    if (slot < 0 || slot >= container->Size)
-                    {
-                        LogError?.Invoke($"[AutoMarket] Invalid slot {slot} for {inventoryType}", null);
-                        return false;
-                    }
-                    
-                    var slotItem = container->GetInventorySlot(slot);
-                    if (slotItem == null || slotItem->ItemId != item.ItemId)
-                    {
-                        // Slot doesn't have the item (may have been depleted)
-                        return false;
-                    }
-                    
-                    // Check if slot has enough quantity (at least 1)
-                    if (slotItem->Quantity <= 0)
-                    {
-                        return false;
-                    }
-                    
-                    inventoryValid = true;
-                }
-                
-                if (!inventoryValid)
-                {
+                    // Slot doesn't have the item (may have been depleted)
                     return false;
                 }
                 
-                // Step 4: Verify AgentInventoryContext is in a valid state and open context menu
-                bool agentValid = false;
-                nint agentPtr = nint.Zero;
-                unsafe
-                {
-                    var agent = GetAgentInventoryContextSafe();
-                    if (agent == null)
-                    {
-                        LogError?.Invoke("[AutoMarket] AgentInventoryContext is null after retries", null);
-                        return false;
-                    }
-                    agentPtr = (nint)agent;
-                    agentValid = true;
-                }
+                // Step 4: The agent is re-fetched on the framework thread when the menu is opened
+                bool agentValid = true;
                 
                 // Step 5: Add a small delay to ensure UI is stable (before opening)
                 await Task.Delay(55, token);
@@ -798,9 +750,12 @@ namespace AutomarketPro.Automation
                                         }
                                     }
                                 }
-                                if (agentPtr == nint.Zero) return;
-                                var agent = (AgentInventoryContext*)agentPtr.ToPointer();
-                                if (agent == null) return;
+                                var agent = GetAgentInventoryContextSafe();
+                                if (agent == null)
+                                {
+                                    LogError?.Invoke("[AutoMarket] AgentInventoryContext is null", null);
+                                    return;
+                                }
                                 agent->OpenForItemSlot(inventoryType, slot, 0, 0);
                             }
                             catch (System.AccessViolationException ex)
@@ -895,7 +850,7 @@ namespace AutomarketPro.Automation
                     foreach (var type in inventoryTypes)
                     {
                         // Use safe wrapper to re-validate container pointer in each loop iteration
-                        var container = GetInventoryContainerSafe(type, 1); // Single attempt per iteration (we're already in a loop)
+                        var container = GetInventoryContainerSafe(type);
                         if (container == null) continue;
                         
                         int startSlot = 0;
@@ -952,47 +907,36 @@ namespace AutomarketPro.Automation
                     }
                 }
                 
-                // Fallback: Find the item in inventory (for backwards compatibility)
-                InventoryType foundType = InventoryType.Inventory1;
-                int foundSlot = -1;
-                
-                unsafe
+                // Fallback: Find the item in inventory (searched on the framework thread)
+                var (foundType, foundSlot) = await RunOnFrameworkThreadAsync(() =>
                 {
-                    var inventoryManager = GetInventoryManagerSafe();
-                    if (inventoryManager == null)
+                    unsafe
                     {
-                        LogError?.Invoke("[AutoMarket] InventoryManager is null after retries", null);
-                        return false;
-                    }
-                    
-                    InventoryType[] inventoryTypes = {
-                        InventoryType.Inventory1,
-                        InventoryType.Inventory2,
-                        InventoryType.Inventory3,
-                        InventoryType.Inventory4
-                    };
-                    
-                    foreach (var type in inventoryTypes)
-                    {
-                        // Use safe wrapper to re-validate container pointer in each loop iteration
-                        var container = GetInventoryContainerSafe(type, 1); // Single attempt per iteration
-                        if (container == null) continue;
+                        InventoryType[] inventoryTypes = {
+                            InventoryType.Inventory1,
+                            InventoryType.Inventory2,
+                            InventoryType.Inventory3,
+                            InventoryType.Inventory4
+                        };
                         
-                        for (int slot = 0; slot < container->Size; slot++)
+                        foreach (var type in inventoryTypes)
                         {
-                            var slotItem = container->GetInventorySlot(slot);
-                            if (slotItem != null && slotItem->ItemId == item.ItemId && slotItem->Quantity > 0)
+                            var container = GetInventoryContainerSafe(type);
+                            if (container == null) continue;
+                            
+                            for (int slot = 0; slot < container->Size; slot++)
                             {
-                                foundType = type;
-                                foundSlot = slot;
-                                Log?.Invoke($"[AutoMarket] Found item at {type} slot {slot}");
-                                break;
+                                var slotItem = container->GetInventorySlot(slot);
+                                if (slotItem != null && slotItem->ItemId == item.ItemId && slotItem->Quantity > 0)
+                                {
+                                    Log?.Invoke($"[AutoMarket] Found item at {type} slot {slot}");
+                                    return (type, slot);
+                                }
                             }
                         }
-                        
-                        if (foundSlot >= 0) break;
+                        return (InventoryType.Inventory1, -1);
                     }
-                }
+                }, (InventoryType.Inventory1, -1));
                 
                 if (foundSlot < 0)
                 {
@@ -1016,19 +960,8 @@ namespace AutomarketPro.Automation
                 }
                 
                 // Open context menu using AgentInventoryContext
-                bool agentValid = false;
-                nint agentPtr = nint.Zero;
-                unsafe
-                {
-                    var agent = GetAgentInventoryContextSafe();
-                    if (agent == null)
-                    {
-                        LogError?.Invoke("[AutoMarket] AgentInventoryContext is null after retries", null);
-                        return false;
-                    }
-                    agentPtr = (nint)agent;
-                    agentValid = true;
-                }
+                // The agent is fetched on the framework thread when the menu is opened
+                bool agentValid = true;
                 
                 // Double-check no context menu is open
                 await RunOnFrameworkThreadAsync(() =>
@@ -1057,14 +990,10 @@ namespace AutomarketPro.Automation
                     {
                         try
                         {
-                            if (agentPtr == nint.Zero)
-                            {
-                                return;
-                            }
-                            
-                            var agent = (AgentInventoryContext*)agentPtr.ToPointer();
+                            var agent = GetAgentInventoryContextSafe();
                             if (agent == null)
                             {
+                                LogError?.Invoke("[AutoMarket] AgentInventoryContext is null", null);
                                 return;
                             }
                             
@@ -1154,61 +1083,12 @@ namespace AutomarketPro.Automation
                     return false;
                 }
 
-                var (contextMenu, _) = await WaitForContextMenu(token);
-                if (contextMenu == null)
-                {
-                    LogError?.Invoke($"[AutoMarket] Context menu not found when clicking '{primaryText}'", null);
-                    return false;
-                }
-
-                string localizedText = primaryText;
-                try
-                {
-                    var rowText = Plugin?.DataManager?.GetExcelSheet<Lumina.Excel.Sheets.Addon>()
-                        ?.GetRow(addonSheetRow).Text.ToString();
-                    if (!string.IsNullOrEmpty(rowText))
-                        localizedText = rowText;
-                }
-                catch { }
-
-                var entries = contextMenu.Entries;
-                if (entries == null)
-                {
-                    LogError?.Invoke("[AutoMarket] Context menu has no entries", null);
-                    return false;
-                }
-
-                int foundIndex = -1;
-                for (int i = 0; i < entries.Length; i++)
-                {
-                    try
-                    {
-                        var entry = entries[i];
-                        if (!entry.Enabled) continue;
-                        var text = entry.Text;
-                        if (text == null) continue;
-                        if (text.Equals(localizedText, StringComparison.OrdinalIgnoreCase)
-                            || text.Equals(primaryText, StringComparison.OrdinalIgnoreCase)
-                            || fallbackTexts.Any(f => text.Contains(f, StringComparison.OrdinalIgnoreCase)))
-                        {
-                            foundIndex = entry.Index;
-                            break;
-                        }
-                    }
-                    catch { continue; }
-                }
-
-                if (foundIndex < 0)
-                {
-                    LogError?.Invoke($"[AutoMarket] Could not find '{primaryText}' in context menu", null);
-                    return false;
-                }
-
-                if (!await FireContextMenuEntry(foundIndex))
-                {
-                    LogError?.Invoke($"[AutoMarket] Failed to fire context menu for '{primaryText}'", null);
-                    return false;
-                }
+                string localizedText = GetAddonText(addonSheetRow, primaryText);
+                bool clicked = await ClickContextMenuEntryAsync(primaryText, text =>
+                    text.Equals(localizedText, StringComparison.OrdinalIgnoreCase)
+                    || text.Equals(primaryText, StringComparison.OrdinalIgnoreCase)
+                    || fallbackTexts.Any(f => text.Contains(f, StringComparison.OrdinalIgnoreCase)), token);
+                if (!clicked) return false;
 
                 await Task.Delay(198, token);
                 return true;
@@ -1247,24 +1127,10 @@ namespace AutomarketPro.Automation
                 await Task.Delay(330, token); // Give time for confirmation dialog to appear
                 
                 // Check for confirmation dialog (SelectYesno)
-                // Must run on the framework thread: reading the addon and firing its callback from
-                // the async task thread races with the game's UI update and can crash the client.
-                bool confirmationClicked = await RunOnFrameworkThreadAsync(() =>
-                {
-                    unsafe
-                    {
-                        if (ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>("SelectYesno", out var yesnoAddon)
-                            && yesnoAddon != null
-                            && yesnoAddon->IsVisible
-                            && ECommons.GenericHelpers.IsAddonReady(yesnoAddon))
-                        {
-                            Log?.Invoke("[AutoMarket] Found confirmation dialog, clicking Yes...");
-                            ECommons.Automation.Callback.Fire(yesnoAddon, true, 0);
-                            return true;
-                        }
-                        return false;
-                    }
-                });
+                // Runs on the framework thread: firing addon callbacks from the task thread can crash the client
+                bool confirmationClicked = await ClickSelectYesnoIfVisibleAsync();
+                if (confirmationClicked)
+                    Log?.Invoke("[AutoMarket] Found confirmation dialog, clicked Yes");
                 
                 if (confirmationClicked)
                 {
@@ -1398,55 +1264,29 @@ namespace AutomarketPro.Automation
         {
             try
             {
-                nint sellAddonPtr = nint.Zero;
-                nint selectAddonPtr = nint.Zero;
-                
-                unsafe
-                {
-                    // Try to close RetainerSell window if open
-                    FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase* tempSellPtr = null;
-                    if (ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>("RetainerSell", out var tempSellAddon))
-                    {
-                        tempSellPtr = tempSellAddon;
-                        sellAddonPtr = (nint)tempSellPtr;
-                    }
-                    
-                    // Try to close SelectString if still open
-                    FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase* tempSelectPtr = null;
-                    if (ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>("SelectString", out var tempSelectAddon))
-                    {
-                        tempSelectPtr = tempSelectAddon;
-                        selectAddonPtr = (nint)tempSelectPtr;
-                    }
-                }
-                
-                // Close windows outside unsafe block
-                if (sellAddonPtr != nint.Zero)
-                {
-                    var retainerSell = new ECommons.UIHelpers.AddonMasterImplementations.AddonMaster.RetainerSell(sellAddonPtr);
-                    retainerSell.Cancel();
-                    await Task.Delay(550, token);
-                }
-                
-                if (selectAddonPtr != nint.Zero)
+                // Cancel RetainerSell if open (framework thread)
+                bool cancelledSell = await RunOnFrameworkThreadAsync(() =>
                 {
                     unsafe
                     {
-                        var selectAddon = (FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase*)selectAddonPtr;
-                        if (selectAddon != null)
+                        if (ECommons.GenericHelpers.TryGetAddonByName<AtkUnitBase>("RetainerSell", out var sellAddon) && sellAddon != null)
                         {
-                            selectAddon->Close(true);
+                            new ECommons.UIHelpers.AddonMasterImplementations.AddonMaster.RetainerSell((nint)sellAddon).Cancel();
+                            return true;
                         }
+                        return false;
                     }
+                }, false);
+                if (cancelledSell)
                     await Task.Delay(550, token);
-                }
+                
+                // Close SelectString if still open
+                if (await CloseAddonIfOpenAsync("SelectString"))
+                    await Task.Delay(550, token);
                 
                 // Handle confirmation dialog that appears when leaving retainer after vendoring
-                // Only check for dialog if we actually vendored items
                 if (weVendored)
-                {
                     await HandleRetainerLeaveConfirmation(token);
-                }
                 
                 return true;
             }
@@ -1466,72 +1306,37 @@ namespace AutomarketPro.Automation
             try
             {
                 // Close RetainerSellList (the inventory/market board view)
-                bool closedRetainerSellList = false;
-                unsafe
-                {
-                    if (ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>("RetainerSellList", out var retainerSellListAddon))
-                    {
-                        retainerSellListAddon->Close(true);
-                        closedRetainerSellList = true;
-                    }
-                }
-                
-                if (closedRetainerSellList)
-                {
+                if (await CloseAddonIfOpenAsync("RetainerSellList"))
                     await Task.Delay(550, token);
-                }
                 
                 // Close SelectString if it's still open
-                bool closedSelectString = false;
-                unsafe
-                {
-                    if (ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>("SelectString", out var selectStringAddon))
-                    {
-                        selectStringAddon->Close(true);
-                        closedSelectString = true;
-                    }
-                }
-                
-                if (closedSelectString)
-                {
+                if (await CloseAddonIfOpenAsync("SelectString"))
                     await Task.Delay(550, token);
-                }
                 
                 // Handle confirmation dialog that appears when leaving retainer after vendoring
-                // Only check for dialog if we actually vendored items
                 if (weVendored)
-                {
                     await HandleRetainerLeaveConfirmation(token);
-                }
                 
-                // Verify RetainerList is open and ready (we need it to select the next retainer)
-                bool retainerListReady = false;
-                unsafe
+                // Wait for RetainerList to be ready again (needed to select the next retainer)
+                bool retainerListReady = await RunOnFrameworkThreadAsync(() =>
                 {
-                    if (ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>("RetainerList", out var retainerListAddon)
-                        && ECommons.GenericHelpers.IsAddonReady(retainerListAddon))
+                    unsafe
                     {
-                        retainerListReady = true;
+                        return ECommons.GenericHelpers.TryGetAddonByName<AtkUnitBase>("RetainerList", out var addon)
+                            && addon != null && ECommons.GenericHelpers.IsAddonReady(addon);
                     }
-                }
-                
-                // Wait for RetainerList to appear if it's not ready yet
-                if (!retainerListReady)
+                }, false);
+                for (int attempts = 0; !retainerListReady && attempts < 30; attempts++)
                 {
-                    for (int attempts = 0; attempts < 30; attempts++)
+                    await Task.Delay(66, token);
+                    retainerListReady = await RunOnFrameworkThreadAsync(() =>
                     {
-                        await Task.Delay(66, token);
-                        
                         unsafe
                         {
-                            if (ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>("RetainerList", out var retainerListAddon)
-                                && ECommons.GenericHelpers.IsAddonReady(retainerListAddon))
-                            {
-                                retainerListReady = true;
-                                break;
-                            }
+                            return ECommons.GenericHelpers.TryGetAddonByName<AtkUnitBase>("RetainerList", out var addon)
+                                && addon != null && ECommons.GenericHelpers.IsAddonReady(addon);
                         }
-                    }
+                    }, false);
                 }
                 
                 return true;
@@ -1555,28 +1360,12 @@ namespace AutomarketPro.Automation
                 await Task.Delay(330, token);
                 
                 bool confirmationClicked = false;
-
-                // Wait for the dialog to appear (up to 2 seconds)
-                for (int attempts = 0; attempts < 20; attempts++)
+                
+                // Wait for the dialog to appear (up to ~1.3 seconds)
+                for (int attempts = 0; attempts < 20 && !confirmationClicked; attempts++)
                 {
                     await Task.Delay(66, token);
-
-                    unsafe
-                    {
-                        if (ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>("SelectYesno", out var yesnoAddon)
-                            && yesnoAddon->IsVisible
-                            && ECommons.GenericHelpers.IsAddonReady(yesnoAddon))
-                        {
-                            Log?.Invoke("[AutoMarket] Found retainer leave confirmation dialog, clicking Yes...");
-                            ECommons.Automation.Callback.Fire(yesnoAddon, true, 0);
-                            confirmationClicked = true;
-                        }
-                    }
-
-                    if (confirmationClicked)
-                    {
-                        break;
-                    }
+                    confirmationClicked = await ClickSelectYesnoIfVisibleAsync();
                 }
                 
                 if (confirmationClicked)
@@ -1604,6 +1393,7 @@ namespace AutomarketPro.Automation
         /// </summary>
         public unsafe List<ScannedItem> GetListedItems(int retainerIndex)
         {
+            AssertFrameworkThread(nameof(GetListedItems));
             var listedItems = new List<ScannedItem>();
             
             try
@@ -2035,122 +1825,15 @@ namespace AutomarketPro.Automation
             {
                 if (token.IsCancellationRequested) return false;
                 
-                ECommons.UIHelpers.AddonMasterImplementations.AddonMaster.ContextMenu? contextMenu = null;
-                nint contextMenuPtr = nint.Zero;
-
-                for (int attempts = 0; attempts < 30 && !token.IsCancellationRequested; attempts++)
-                {
-                    await Task.Delay(66, token);
-                    if (token.IsCancellationRequested) return false;
-                    
-                    try
-                    {
-                        unsafe
-                        {
-                            if (ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Client.UI.AddonContextMenu>("ContextMenu", out var contextMenuAddon))
-                            {
-                                if (contextMenuAddon != null && ECommons.GenericHelpers.IsAddonReady(&contextMenuAddon->AtkUnitBase))
-                                {
-                                    contextMenuPtr = (nint)contextMenuAddon;
-                                }
-                            }
-                        }
-                        
-                        if (contextMenuPtr != nint.Zero)
-                        {
-                            try
-                            {
-                                contextMenu = new ECommons.UIHelpers.AddonMasterImplementations.AddonMaster.ContextMenu(contextMenuPtr);
-                                break;
-                            }
-                            catch (Exception ex)
-                            {
-                                LogError?.Invoke($"[AutoMarket] Error creating ContextMenu wrapper: {ex.Message}", null);
-                            }
-                        }
-                    }
-                    catch { }
-                }
-                
-                if (contextMenu == null || contextMenuPtr == nint.Zero)
-                {
-                    LogError?.Invoke("[AutoMarket] Context menu not found for Adjust Price", null);
-                    return false;
-                }
-                
-                if (token.IsCancellationRequested) return false;
-                
-                // Get "Adjust Price" text from Addon sheet
-                string adjustPriceText = "Adjust Price";
-                try
-                {
-                    if (Plugin?.DataManager != null)
-                    {
-                        try
-                        {
-                            var addonSheet = Plugin.DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>();
-                            if (addonSheet != null)
-                            {
-                                var row = addonSheet.GetRow(5481); // Common ID for adjust price
-                                if (row.RowId != 0)
-                                {
-                                    var text = row.Text.ToString();
-                                    if (!string.IsNullOrEmpty(text))
-                                    {
-                                        adjustPriceText = text;
-                                    }
-                                }
-                            }
-                        }
-                        catch { }
-                    }
-                }
-                catch { }
-                
-                // Find "Adjust Price" entry
-                var entries = contextMenu.Entries;
-                if (entries == null)
-                {
-                    LogError?.Invoke("[AutoMarket] Context menu has no entries", null);
-                    return false;
-                }
-                
-                int foundIndex = -1;
-                for (int i = 0; i < entries.Length; i++)
-                {
-                    try
-                    {
-                        var entry = entries[i];
-                        if (!entry.Enabled) continue;
-                        
-                        var entryText = entry.Text;
-                        if (entryText != null && 
-                            (entryText.Equals(adjustPriceText, StringComparison.OrdinalIgnoreCase) ||
-                             entryText.Contains("Adjust Price", StringComparison.OrdinalIgnoreCase) ||
-                             entryText.Contains("Adjust", StringComparison.OrdinalIgnoreCase)))
-                        {
-                            foundIndex = entry.Index;
-                            break;
-                        }
-                    }
-                    catch { continue; }
-                }
-                
-                if (foundIndex < 0)
-                {
-                    LogError?.Invoke("[AutoMarket] Could not find 'Adjust Price' option in context menu", null);
-                    return false;
-                }
-
-                if (!await FireContextMenuEntry(foundIndex))
-                {
-                    LogError?.Invoke("[AutoMarket] Failed to fire context menu for Adjust Price", null);
-                    return false;
-                }
+                string adjustPriceText = GetAddonText(5481, "Adjust Price");
+                bool clicked = await ClickContextMenuEntryAsync("Adjust Price", text =>
+                    text.Equals(adjustPriceText, StringComparison.OrdinalIgnoreCase)
+                    || text.Contains("Adjust Price", StringComparison.OrdinalIgnoreCase)
+                    || text.Contains("Adjust", StringComparison.OrdinalIgnoreCase), token);
+                if (!clicked) return false;
 
                 await Task.Delay(220, token);
-                if (token.IsCancellationRequested) return false;
-                return true;
+                return !token.IsCancellationRequested;
             }
             catch (Exception ex)
             {
@@ -2159,37 +1842,91 @@ namespace AutomarketPro.Automation
             }
         }
         
-        /// <summary>
-        /// Waits for the context menu to appear and returns its wrapper, or null on failure.
-        /// </summary>
-        private async Task<(ECommons.UIHelpers.AddonMasterImplementations.AddonMaster.ContextMenu? contextMenu, nint ptr)> WaitForContextMenu(CancellationToken token)
+        private string GetAddonText(uint row, string fallback)
         {
-            nint contextMenuPtr = nint.Zero;
-            ECommons.UIHelpers.AddonMasterImplementations.AddonMaster.ContextMenu? contextMenu = null;
+            try
+            {
+                var text = Plugin?.DataManager?.GetExcelSheet<Lumina.Excel.Sheets.Addon>()?.GetRow(row).Text.ToString();
+                return string.IsNullOrEmpty(text) ? fallback : text;
+            }
+            catch
+            {
+                return fallback;
+            }
+        }
+        
+        /// <summary>
+        /// Snapshot of the open ContextMenu's entries, read on the framework thread.
+        /// Returns null while the menu is not open/ready.
+        /// </summary>
+        private Task<List<(int Index, bool Enabled, string Text)>?> ReadContextMenuEntriesAsync()
+        {
+            return RunOnFrameworkThreadAsync<List<(int Index, bool Enabled, string Text)>?>(() =>
+            {
+                unsafe
+                {
+                    if (!ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Client.UI.AddonContextMenu>("ContextMenu", out var addon)
+                        || addon == null
+                        || !ECommons.GenericHelpers.IsAddonReady(&addon->AtkUnitBase))
+                        return null;
 
-            for (int attempts = 0; attempts < 30; attempts++)
+                    var menu = new ECommons.UIHelpers.AddonMasterImplementations.AddonMaster.ContextMenu((nint)addon);
+                    var entries = menu.Entries;
+                    if (entries == null) return null;
+
+                    var result = new List<(int, bool, string)>(entries.Length);
+                    foreach (var entry in entries)
+                    {
+                        try { result.Add((entry.Index, entry.Enabled, entry.Text ?? string.Empty)); }
+                        catch { }
+                    }
+                    return result;
+                }
+            }, null);
+        }
+        
+        /// <summary>
+        /// Waits for the context menu, finds the first enabled entry matching <paramref name="matches"/>, and fires it.
+        /// All addon access happens on the framework thread.
+        /// </summary>
+        private async Task<bool> ClickContextMenuEntryAsync(string label, Func<string, bool> matches, CancellationToken token)
+        {
+            List<(int Index, bool Enabled, string Text)>? entries = null;
+            for (int attempts = 0; attempts < 30 && !token.IsCancellationRequested; attempts++)
             {
                 await Task.Delay(66, token);
-                try
-                {
-                    unsafe
-                    {
-                        if (ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Client.UI.AddonContextMenu>("ContextMenu", out var addon)
-                            && ECommons.GenericHelpers.IsAddonReady(&addon->AtkUnitBase))
-                        {
-                            contextMenuPtr = (nint)addon;
-                        }
-                    }
-                    if (contextMenuPtr != nint.Zero)
-                    {
-                        contextMenu = new ECommons.UIHelpers.AddonMasterImplementations.AddonMaster.ContextMenu(contextMenuPtr);
-                        break;
-                    }
-                }
-                catch { }
+                entries = await ReadContextMenuEntriesAsync();
+                if (entries != null) break;
             }
 
-            return (contextMenu, contextMenuPtr);
+            if (entries == null)
+            {
+                LogError?.Invoke($"[AutoMarket] Context menu not found when clicking '{label}'", null);
+                return false;
+            }
+
+            int foundIndex = -1;
+            foreach (var entry in entries)
+            {
+                if (entry.Enabled && !string.IsNullOrEmpty(entry.Text) && matches(entry.Text))
+                {
+                    foundIndex = entry.Index;
+                    break;
+                }
+            }
+
+            if (foundIndex < 0)
+            {
+                LogError?.Invoke($"[AutoMarket] Could not find '{label}' in context menu", null);
+                return false;
+            }
+
+            if (!await FireContextMenuEntry(foundIndex))
+            {
+                LogError?.Invoke($"[AutoMarket] Failed to fire context menu for '{label}'", null);
+                return false;
+            }
+            return true;
         }
 
         /// <summary>
@@ -2230,64 +1967,15 @@ namespace AutomarketPro.Automation
         {
             try
             {
-                var (contextMenu, ptr) = await WaitForContextMenu(token);
-                if (contextMenu == null || ptr == nint.Zero)
-                {
-                    LogError?.Invoke("[AutoMarket] Context menu not found for withdraw", null);
-                    return false;
-                }
-
-                string returnText = "Return Items to Inventory";
-                try
-                {
-                    var rowText = Plugin?.DataManager?.GetExcelSheet<Lumina.Excel.Sheets.Addon>()
-                        ?.GetRow(5482).Text.ToString();
-                    if (!string.IsNullOrEmpty(rowText))
-                        returnText = rowText;
-                }
-                catch { }
-
-                var entries = contextMenu.Entries;
-                if (entries == null)
-                {
-                    LogError?.Invoke("[AutoMarket] Context menu has no entries (withdraw)", null);
-                    return false;
-                }
-
-                int foundIndex = -1;
-                for (int i = 0; i < entries.Length; i++)
-                {
-                    try
-                    {
-                        var entry = entries[i];
-                        if (!entry.Enabled) continue;
-                        var text = entry.Text;
-                        if (text == null) continue;
-
-                        bool matches = strict
-                            ? text.Equals(returnText, StringComparison.OrdinalIgnoreCase)
-                              || text.Equals("Return Items to Inventory", StringComparison.OrdinalIgnoreCase)
-                            : text.Equals(returnText, StringComparison.OrdinalIgnoreCase)
-                              || text.Contains("Return Items to Inventory", StringComparison.OrdinalIgnoreCase)
-                              || text.Contains("Return to Inventory", StringComparison.OrdinalIgnoreCase)
-                              || text.Contains("Return", StringComparison.OrdinalIgnoreCase);
-
-                        if (matches) { foundIndex = entry.Index; break; }
-                    }
-                    catch { continue; }
-                }
-
-                if (foundIndex < 0)
-                {
-                    LogError?.Invoke($"[AutoMarket] Could not find withdraw option (strict={strict}) in context menu", null);
-                    return false;
-                }
-
-                if (!await FireContextMenuEntry(foundIndex))
-                {
-                    LogError?.Invoke("[AutoMarket] Failed to fire context menu for withdraw", null);
-                    return false;
-                }
+                string returnText = GetAddonText(5482, "Return Items to Inventory");
+                bool clicked = await ClickContextMenuEntryAsync($"withdraw (strict={strict})", text => strict
+                    ? text.Equals(returnText, StringComparison.OrdinalIgnoreCase)
+                      || text.Equals("Return Items to Inventory", StringComparison.OrdinalIgnoreCase)
+                    : text.Equals(returnText, StringComparison.OrdinalIgnoreCase)
+                      || text.Contains("Return Items to Inventory", StringComparison.OrdinalIgnoreCase)
+                      || text.Contains("Return to Inventory", StringComparison.OrdinalIgnoreCase)
+                      || text.Contains("Return", StringComparison.OrdinalIgnoreCase), token);
+                if (!clicked) return false;
 
                 await Task.Delay(550, token);
                 return true;
@@ -2401,23 +2089,7 @@ namespace AutomarketPro.Automation
                 Log?.Invoke("[AutoMarket] Starting price adjustment for listed items...");
                 
                 // Wait for RetainerSellList to be ready
-                bool retainerSellListReady = false;
-                for (int attempts = 0; attempts < 30; attempts++)
-                {
-                    await Task.Delay(110, token);
-                    
-                    unsafe
-                    {
-                        if (ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>("RetainerSellList", out var retainerSellList))
-                        {
-                            if (ECommons.GenericHelpers.IsAddonReady(retainerSellList) && retainerSellList->IsVisible)
-                            {
-                                retainerSellListReady = true;
-                                break;
-                            }
-                        }
-                    }
-                }
+                bool retainerSellListReady = await WaitForAddonAsync("RetainerSellList", 30, 110, token);
                 
                 if (!retainerSellListReady)
                 {
@@ -2426,7 +2098,7 @@ namespace AutomarketPro.Automation
                 }
                 
                 // Get all listed items
-                var listedItems = GetListedItems(retainerIndex);
+                var listedItems = await RunOnFrameworkThreadAsync(() => GetListedItems(retainerIndex), new List<ScannedItem>());
                 if (listedItems.Count == 0)
                 {
                     Log?.Invoke("[AutoMarket] No items listed on retainer market board");
@@ -2635,22 +2307,8 @@ namespace AutomarketPro.Automation
         /// <summary>
         /// Waits (up to ~3.3s) for RetainerSellList to be visible again. Checked on the framework thread.
         /// </summary>
-        private async Task WaitForRetainerSellListAsync(CancellationToken token)
-        {
-            for (int waitAttempt = 0; waitAttempt < 30 && !token.IsCancellationRequested; waitAttempt++)
-            {
-                await Task.Delay(110, token);
-                bool listReady = await RunOnFrameworkThreadAsync(() =>
-                {
-                    unsafe
-                    {
-                        return ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>("RetainerSellList", out var rsl)
-                            && rsl != null && ECommons.GenericHelpers.IsAddonReady(rsl) && rsl->IsVisible;
-                    }
-                });
-                if (listReady) break;
-            }
-        }
+        private Task WaitForRetainerSellListAsync(CancellationToken token)
+            => WaitForAddonAsync("RetainerSellList", 30, 110, token);
         
         private uint GetVendorPrice(uint itemId)
         {
@@ -2675,27 +2333,7 @@ namespace AutomarketPro.Automation
             {
                 if (token.IsCancellationRequested) return false;
                 
-                nint retainerSellPtr = nint.Zero;
-                bool retainerSellReady = false;
-                
-                for (int attempts = 0; attempts < 30 && !token.IsCancellationRequested; attempts++)
-                {
-                    await Task.Delay(66, token);
-                    if (token.IsCancellationRequested) return false;
-                    
-                    unsafe
-                    {
-                        if (ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Client.UI.AddonRetainerSell>("RetainerSell", out var tempRetainerSell))
-                        {
-                            if (tempRetainerSell != null && ECommons.GenericHelpers.IsAddonReady(&tempRetainerSell->AtkUnitBase))
-                            {
-                                retainerSellPtr = (nint)tempRetainerSell;
-                                retainerSellReady = true;
-                                break;
-                            }
-                        }
-                    }
-                }
+                bool retainerSellReady = await WaitForAddonAsync("RetainerSell", 30, 66, token, requireVisible: false);
                 
                 if (!retainerSellReady || token.IsCancellationRequested)
                 {
@@ -2745,77 +2383,6 @@ namespace AutomarketPro.Automation
             }
         }
         
-        /// <summary>
-        /// Finds an item in inventory by ItemId and HQ status.
-        /// </summary>
-        private Task<ScannedItem?> FindItemInInventory(uint itemId, bool isHQ, CancellationToken token)
-        {
-            try
-            {
-                unsafe
-                {
-                    var inventoryManager = GetInventoryManagerSafe();
-                    if (inventoryManager == null) return Task.FromResult<ScannedItem?>(null);
-
-                    if (Plugin?.DataManager == null) return Task.FromResult<ScannedItem?>(null);
-
-                    var itemSheet = Plugin.DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>();
-                    if (itemSheet == null) return Task.FromResult<ScannedItem?>(null);
-                    
-                    InventoryType[] inventoryTypes = {
-                        InventoryType.Inventory1,
-                        InventoryType.Inventory2,
-                        InventoryType.Inventory3,
-                        InventoryType.Inventory4
-                    };
-                    
-                    foreach (var type in inventoryTypes)
-                    {
-                        var container = inventoryManager->GetInventoryContainer(type);
-                        if (container == null) continue;
-                        
-                        for (int slot = 0; slot < container->Size; slot++)
-                        {
-                            var slotItem = container->GetInventorySlot(slot);
-                            if (slotItem == null || slotItem->ItemId != itemId) continue;
-                            
-                            bool slotIsHQ = slotItem->Flags.HasFlag(InventoryItem.ItemFlags.HighQuality);
-                            if (slotIsHQ != isHQ) continue;
-                            
-                            var itemData = itemSheet.GetRow(itemId);
-                            if (itemData.RowId == 0) continue;
-                            
-                            var itemName = itemData.Name.ToString();
-                            if (string.IsNullOrWhiteSpace(itemName))
-                            {
-                                itemName = $"Item#{itemId}";
-                            }
-                            
-                            return Task.FromResult<ScannedItem?>(new ScannedItem
-                            {
-                                ItemId = itemId,
-                                ItemName = itemName,
-                                Quantity = slotItem->Quantity,
-                                IsHQ = isHQ,
-                                VendorPrice = itemData.PriceLow,
-                                StackSize = itemData.StackSize,
-                                InventoryType = type,
-                                InventorySlot = slot,
-                                CanBeListedOnMarketBoard = itemData.ItemSearchCategory.RowId != 0
-                            });
-                        }
-                    }
-                }
-                
-                return Task.FromResult<ScannedItem?>(null);
-            }
-            catch (Exception ex)
-            {
-                LogError?.Invoke($"[AutoMarket] Error finding item in inventory: {ex.Message}", ex);
-                return Task.FromResult<ScannedItem?>(null);
-            }
-        }
-
         public async Task<bool> CheckInventorySpaceAsync(int requiredSlots = 1)
         {
             return await RunOnFrameworkThreadAsync(() => HasInventorySpace(requiredSlots));
@@ -2844,20 +2411,7 @@ namespace AutomarketPro.Automation
             int itemsWithdrawn = 0;
 
             // Wait for RetainerSellList to be visible and ready
-            bool ready = false;
-            for (int attempts = 0; attempts < 30; attempts++)
-            {
-                await Task.Delay(110, token);
-                unsafe
-                {
-                    if (ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>("RetainerSellList", out var addon)
-                        && ECommons.GenericHelpers.IsAddonReady(addon) && addon->IsVisible)
-                    {
-                        ready = true;
-                        break;
-                    }
-                }
-            }
+            bool ready = await WaitForAddonAsync("RetainerSellList", 30, 110, token);
 
             if (!ready)
             {
@@ -2866,28 +2420,7 @@ namespace AutomarketPro.Automation
             }
 
             // Read market item count — accurate at session start (just opened retainer)
-            int totalToWithdraw = 0;
-            unsafe
-            {
-                var retainerManager = FFXIVClientStructs.FFXIV.Client.Game.RetainerManager.Instance();
-                if (retainerManager != null)
-                {
-                    int validIndex = 0;
-                    for (int i = 0; i < retainerManager->Retainers.Length; i++)
-                    {
-                        var r = retainerManager->Retainers[i];
-                        if (r.RetainerId != 0 && r.Name[0] != 0)
-                        {
-                            if (validIndex == retainerIndex)
-                            {
-                                totalToWithdraw = r.MarketItemCount;
-                                break;
-                            }
-                            validIndex++;
-                        }
-                    }
-                }
-            }
+            int totalToWithdraw = await ReadRetainerMarketItemCountAsync(retainerIndex);
 
             if (totalToWithdraw == 0)
             {
