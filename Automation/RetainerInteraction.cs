@@ -140,12 +140,6 @@ namespace AutomarketPro.Automation
         {
             try
             {
-                if (Plugin == null)
-                {
-                    LogError?.Invoke("[AutoMarket] Plugin is null!", null);
-                    return false;
-                }
-                
                 await Task.Delay(66, token);
                 
                 bool eventSent = false;
@@ -158,8 +152,7 @@ namespace AutomarketPro.Automation
                     {
                         try
                         {
-                            if (!ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>("RetainerList", out var addon)
-                                || !ECommons.GenericHelpers.IsAddonReady(addon))
+                            if (!TryGetReadyAddon("RetainerList", out var addon))
                             {
                                 LogError?.Invoke("[AutoMarket] RetainerList addon not found or not ready", null);
                                 return false;
@@ -178,11 +171,6 @@ namespace AutomarketPro.Automation
                             addon->FireCallback(4, v);
                             Log?.Invoke($"[AutoMarket] Successfully used FireCallback for retainer {retainerIndex}");
                             return true;
-                        }
-                        catch (System.AccessViolationException ex)
-                        {
-                            LogError?.Invoke("Access violation in FireCallback", ex);
-                            return false;
                         }
                         catch (Exception ex)
                         {
@@ -221,23 +209,8 @@ namespace AutomarketPro.Automation
                     {
                         bool selectStringFoundCheck = await RunOnFrameworkThreadAsync(() =>
                         {
-                            unsafe
-                            {
-                                try
-                                {
-                                    if (ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>("SelectString", out var selectStringAddon)
-                                        && selectStringAddon != null
-                                        && ECommons.GenericHelpers.IsAddonReady(selectStringAddon))
-                                    {
-                                        Log?.Invoke("[AutoMarket] Found SelectString");
-                                        return true;
-                                    }
-                                    return false;
-                                }
-                                catch (System.AccessViolationException) { return false; }
-                                catch { return false; }
-                            }
-                        });
+                            unsafe { return TryGetReadyAddon("SelectString", out _); }
+                        }, false);
 
                         if (selectStringFoundCheck)
                         {
@@ -272,34 +245,17 @@ namespace AutomarketPro.Automation
                     {
                         try
                         {
-                            // Re-validate SelectString addon before accessing
-                            if (!ECommons.GenericHelpers.TryGetAddonByName<AddonSelectString>("SelectString", out var addon))
+                            if (!TryGetReadyAddon<AddonSelectString>("SelectString", out var addon))
                             {
-                                LogError?.Invoke("[AutoMarket] SelectString addon not found", null);
+                                LogError?.Invoke("[AutoMarket] SelectString addon not found or not ready", null);
                                 return false;
                             }
-                            
-                            if (addon == null)
-                            {
-                                return false;
-                            }
-                            
                             var atkUnitBasePtr = (FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase*)addon;
-                            if (atkUnitBasePtr == null || !ECommons.GenericHelpers.IsAddonReady(atkUnitBasePtr))
-                            {
-                                LogError?.Invoke("[AutoMarket] SelectString addon not ready", null);
-                                return false;
-                            }
                             
                             ECommons.UIHelpers.AddonMasterImplementations.AddonMaster.SelectString? selectString = null;
                             try
                             {
                                 selectString = new ECommons.UIHelpers.AddonMasterImplementations.AddonMaster.SelectString(addon);
-                            }
-                            catch (System.AccessViolationException ex)
-                            {
-                                LogError?.Invoke("Access violation creating SelectString wrapper", ex);
-                                return false;
                             }
                             catch (Exception ex)
                             {
@@ -322,7 +278,7 @@ namespace AutomarketPro.Automation
                             
                             try
                             {
-                                if (Plugin?.DataManager != null)
+                                if (Plugin.DataManager != null)
                                 {
                                     var addonSheet = Plugin.DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>();
                                     if (addonSheet != null)
@@ -358,11 +314,6 @@ namespace AutomarketPro.Automation
                                     {
                                         entryText = entry.Text;
                                     }
-                                    catch (System.AccessViolationException)
-                                    {
-                                        // Text node is invalid, skip this entry
-                                        continue;
-                                    }
                                     catch (Exception)
                                     {
                                         // Error accessing text, skip this entry
@@ -381,11 +332,6 @@ namespace AutomarketPro.Automation
                                         foundEntryText = entryText;
                                         break;
                                     }
-                                }
-                                catch (System.AccessViolationException)
-                                {
-                                    // Access violation accessing entry, skip it
-                                    continue;
                                 }
                                 catch (Exception ex)
                                 {
@@ -422,21 +368,11 @@ namespace AutomarketPro.Automation
                                 Log?.Invoke($"[AutoMarket] Selected '{foundEntryText}' from SelectString");
                                 return true;
                             }
-                            catch (System.AccessViolationException ex)
-                            {
-                                LogError?.Invoke("Access violation clicking SelectString", ex);
-                                return false;
-                            }
                             catch (Exception ex)
                             {
                                 LogError?.Invoke($"Error clicking SelectString: {ex.Message}", ex);
                                 return false;
                             }
-                        }
-                        catch (System.AccessViolationException ex)
-                        {
-                            LogError?.Invoke("Access violation in SelectString processing", ex);
-                            return false;
                         }
                         catch (Exception ex)
                         {

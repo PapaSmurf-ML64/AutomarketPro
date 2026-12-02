@@ -34,10 +34,10 @@ namespace AutomarketPro.Services
             ItemListing = new ItemListing(plugin);
             
             // Wire up logging delegates
-            RetainerInteraction.Log = (msg) => Plugin?.MainWindow?.Log(msg);
-            RetainerInteraction.LogError = (msg, ex) => Plugin?.MainWindow?.LogError(msg, ex);
-            ItemListing.Log = (msg) => Plugin?.MainWindow?.Log(msg);
-            ItemListing.LogError = (msg, ex) => Plugin?.MainWindow?.LogError(msg, ex);
+            RetainerInteraction.Log = (msg) => Plugin.MainWindow?.Log(msg);
+            RetainerInteraction.LogError = (msg, ex) => Plugin.MainWindow?.LogError(msg, ex);
+            ItemListing.Log = (msg) => Plugin.MainWindow?.Log(msg);
+            ItemListing.LogError = (msg, ex) => Plugin.MainWindow?.LogError(msg, ex);
             
             // Set up callback for checking retainer listing count (used during batching)
             ItemListing.GetRetainerListingCount = (index) => RetainerInteraction.GetRetainerMarketItemCount(index);
@@ -49,12 +49,12 @@ namespace AutomarketPro.Services
         // Helper methods for logging
         private void Log(string message)
         {
-            Plugin?.MainWindow?.Log(message);
+            Plugin.MainWindow?.Log(message);
         }
         
         private void LogError(string message, Exception? ex = null)
         {
-            Plugin?.MainWindow?.LogError(message, ex);
+            Plugin.MainWindow?.LogError(message, ex);
         }
         
         public async Task StartFullCycle()
@@ -68,7 +68,7 @@ namespace AutomarketPro.Services
             LastRunSummary = new RunSummary();
             
             // Send chat message when automation starts
-            Plugin?.PrintChat("[AutoMarket] Automation started...");
+            Plugin.PrintChat("[AutoMarket] Automation started...");
             
             try
             {
@@ -90,9 +90,7 @@ namespace AutomarketPro.Services
                     await Task.Delay(66);
                 }
                 
-#pragma warning disable CS8602
                 var config = Plugin.Configuration;
-#pragma warning restore CS8602
                 
                 // Handle mode-specific item routing
                 List<ScannedItem> itemsToList = new();
@@ -120,7 +118,7 @@ namespace AutomarketPro.Services
                     if (skipped.Count > 0)
                     {
                         Log($"[AutoMarket] Skipping {skipped.Count} item(s) whose market price could not be fetched: {string.Join(", ", skipped.Select(i => i.ItemName))}");
-                        Plugin?.PrintChat($"[AutoMarket] Skipped {skipped.Count} item(s) - price lookup failed. They were not listed or vendored.");
+                        Plugin.PrintChat($"[AutoMarket] Skipped {skipped.Count} item(s) - price lookup failed. They were not listed or vendored.");
                     }
                 }
                 
@@ -143,14 +141,7 @@ namespace AutomarketPro.Services
                 Log($"  → Estimated revenue: {LastRunSummary.EstimatedRevenue:N0} gil");
                 
                 // Send chat message when automation completes successfully
-                if (LastRunSummary != null)
-                {
-                    Plugin?.PrintChat($"[AutoMarket] Automation complete! Listed {LastRunSummary.ItemsListed} items, vendored {LastRunSummary.ItemsVendored} items.");
-                }
-                else
-                {
-                    Plugin?.PrintChat("[AutoMarket] Automation complete!");
-                }
+                Plugin.PrintChat($"[AutoMarket] Automation complete! Listed {LastRunSummary.ItemsListed} items, vendored {LastRunSummary.ItemsVendored} items.");
                 
                 StatusUpdate?.Invoke("Automation complete!");
             }
@@ -160,8 +151,7 @@ namespace AutomarketPro.Services
                 StatusUpdate?.Invoke($"Error: {ex.Message}");
                 
                 // Send chat message if automation failed
-                var errorMessage = ex?.Message ?? "Unknown error";
-                Plugin?.PrintChat($"[AutoMarket] Automation failed: {errorMessage}");
+                Plugin.PrintChat($"[AutoMarket] Automation failed: {ex.Message}");
             }
             finally
             {
@@ -376,7 +366,7 @@ namespace AutomarketPro.Services
             AutomationToken = cts;
             var rng = new Random();
 
-            Plugin?.PrintChat("[AutoMarket] Starting reprice cycle...");
+            Plugin.PrintChat("[AutoMarket] Starting reprice cycle...");
 
             try
             {
@@ -420,21 +410,17 @@ namespace AutomarketPro.Services
                         await ItemListing.CloseRetainerWindow(false, cts.Token);
                         await ItemListing.CloseRetainerList(false, cts.Token);
 
-#pragma warning disable CS8602
                         await Task.Delay((int)(Plugin.Configuration.RetainerDelay * 1.1), cts.Token);
-#pragma warning restore CS8602
                     }
 
-                    Plugin?.PrintChat($"[AutoMarket] Reprice complete! Adjusted {totals.Adjusted}, already lowest {totals.AlreadyLowest}"
+                    Plugin.PrintChat($"[AutoMarket] Reprice complete! Adjusted {totals.Adjusted}, already lowest {totals.AlreadyLowest}"
                         + (totals.BelowVendorFloor > 0 ? $", held at vendor floor {totals.BelowVendorFloor}" : "")
                         + (totals.Failed > 0 ? $", failed {totals.Failed}" : "") + ".");
                     StatusUpdate?.Invoke("Reprice complete!");
                     Log($"[AutoMarket] Reprice cycle done — adjusted {totals.Adjusted}, already lowest {totals.AlreadyLowest}, below vendor floor {totals.BelowVendorFloor}, failed {totals.Failed}");
 
                     // Auto-reprice: wait a random delay then run again
-#pragma warning disable CS8602
                     bool autoReprice = Plugin.Configuration.AutoRepriceEnabled;
-#pragma warning restore CS8602
                     if (autoReprice && !cts.Token.IsCancellationRequested)
                     {
                         int minMins = Plugin.Configuration.AutoRepriceMinDelayMinutes;
@@ -444,7 +430,7 @@ namespace AutomarketPro.Services
                         int totalSeconds = delayMins * 60;
 
                         Log($"[AutoMarket] Auto-reprice: waiting {delayMins} minute(s) before next cycle");
-                        Plugin?.PrintChat($"[AutoMarket] Next reprice in {delayMins} minute(s).");
+                        Plugin.PrintChat($"[AutoMarket] Next reprice in {delayMins} minute(s).");
 
                         for (int remaining = totalSeconds; remaining > 0 && !cts.Token.IsCancellationRequested; remaining--)
                         {
@@ -456,7 +442,7 @@ namespace AutomarketPro.Services
                         }
                     }
 
-                } while (Plugin?.Configuration?.AutoRepriceEnabled == true && !cts.Token.IsCancellationRequested);
+                } while (Plugin.Configuration.AutoRepriceEnabled == true && !cts.Token.IsCancellationRequested);
             }
             catch (OperationCanceledException)
             {
@@ -466,7 +452,7 @@ namespace AutomarketPro.Services
             {
                 LogError("[AutoMarket] Reprice error", ex);
                 StatusUpdate?.Invoke($"Error: {ex.Message}");
-                Plugin?.PrintChat($"[AutoMarket] Reprice failed: {ex.Message}");
+                Plugin.PrintChat($"[AutoMarket] Reprice failed: {ex.Message}");
             }
             finally
             {
@@ -492,7 +478,7 @@ namespace AutomarketPro.Services
             bool toRetainerBag = config.ClearReturnToRetainerInventory;
             string destination = toRetainerBag ? "retainer bag" : "player inventory";
 
-            Plugin?.PrintChat($"[AutoMarket] Starting retainer clear (destination: {destination})...");
+            Plugin.PrintChat($"[AutoMarket] Starting retainer clear (destination: {destination})...");
 
             try
             {
@@ -533,7 +519,7 @@ namespace AutomarketPro.Services
 
                     if (spaceFull)
                     {
-                        Plugin?.PrintChat($"[AutoMarket] {(toRetainerBag ? "Retainer bag" : "Inventory")} is full — stopped clearing early.");
+                        Plugin.PrintChat($"[AutoMarket] {(toRetainerBag ? "Retainer bag" : "Inventory")} is full — stopped clearing early.");
                         stoppedEarly = true;
                     }
 
@@ -549,14 +535,12 @@ namespace AutomarketPro.Services
 
                     if (stoppedEarly) break;
 
-#pragma warning disable CS8602
                     await Task.Delay((int)(Plugin.Configuration.RetainerDelay * 1.1), cts.Token);
-#pragma warning restore CS8602
                 }
 
                 if (!stoppedEarly)
                 {
-                    Plugin?.PrintChat($"[AutoMarket] Clear complete! Withdrew {totalWithdrawn} item(s) to {destination}.");
+                    Plugin.PrintChat($"[AutoMarket] Clear complete! Withdrew {totalWithdrawn} item(s) to {destination}.");
                 }
 
                 StatusUpdate?.Invoke("Clear complete!");
@@ -570,7 +554,7 @@ namespace AutomarketPro.Services
             {
                 LogError("[AutoMarket] Clear error", ex);
                 StatusUpdate?.Invoke($"Error: {ex.Message}");
-                Plugin?.PrintChat($"[AutoMarket] Clear failed: {ex.Message}");
+                Plugin.PrintChat($"[AutoMarket] Clear failed: {ex.Message}");
             }
             finally
             {

@@ -35,11 +35,11 @@ namespace AutomarketPro.UI
         // Helper method to log to both debug tab and dalamud.log
         public void Log(string message)
         {
-            if (!Plugin?.Configuration?.DebugLogsEnabled ?? false)
+            if (!Plugin.Configuration?.DebugLogsEnabled ?? false)
                 return;
                 
             DebugLog(message);
-            Plugin?.PluginLog?.Info(message);
+            Plugin.PluginLog?.Info(message);
         }
         
         // Errors and warnings always reach dalamud.log so failures can be diagnosed without debug mode.
@@ -48,20 +48,20 @@ namespace AutomarketPro.UI
         {
             DebugLog($"[ERROR] {message}");
             if (ex != null)
-                Plugin?.PluginLog?.Error(ex, message);
+                Plugin.PluginLog?.Error(ex, message);
             else
-                Plugin?.PluginLog?.Error(message);
+                Plugin.PluginLog?.Error(message);
         }
         
         public void LogWarning(string message)
         {
             DebugLog($"[WARN] {message}");
-            Plugin?.PluginLog?.Warning(message);
+            Plugin.PluginLog?.Warning(message);
         }
         
         public void DebugLog(string message)
         {
-            if (!Plugin?.Configuration?.DebugLogsEnabled ?? false)
+            if (!Plugin.Configuration?.DebugLogsEnabled ?? false)
                 return;
                 
             try
@@ -262,7 +262,7 @@ namespace AutomarketPro.UI
             catch (Exception ex)
             {
                 ImGui.TextUnformatted($"Error in ControlBar: {ex?.Message ?? "Unknown"}");
-                if (Plugin?.PluginLog != null)
+                if (Plugin.PluginLog != null)
                     Plugin.PluginLog.Error(ex, "DrawControlBar error");
             }
             
@@ -916,7 +916,7 @@ namespace AutomarketPro.UI
             // Check if we're logged in (use fallback to Svc.ClientState if Plugin.ClientState is null)
             // ClientState can be null during transitions, so we check both
             bool isLoggedIn = false;
-            if (Plugin?.ClientState != null)
+            if (Plugin.ClientState != null)
             {
                 isLoggedIn = Plugin.ClientState.IsLoggedIn;
             }
@@ -939,9 +939,7 @@ namespace AutomarketPro.UI
                     var inventoryManager = GetInventoryManagerSafe();
                     if (inventoryManager == null) return;
                     
-#pragma warning disable CS8602
                     if (Plugin.DataManager == null) return;
-#pragma warning restore CS8602
                     
                     var itemSheet = Plugin.DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>();
                     if (itemSheet == null) return;

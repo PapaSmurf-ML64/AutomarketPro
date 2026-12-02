@@ -64,17 +64,17 @@ namespace AutomarketPro.Services
         
         private void Log(string message)
         {
-            Plugin?.MainWindow?.Log(message);
+            Plugin.MainWindow?.Log(message);
         }
         
         private void LogError(string message, Exception? ex = null)
         {
-            Plugin?.MainWindow?.LogError(message, ex);
+            Plugin.MainWindow?.LogError(message, ex);
         }
         
         private void LogWarning(string message)
         {
-            Plugin?.MainWindow?.LogWarning(message);
+            Plugin.MainWindow?.LogWarning(message);
         }
         
         /// <summary>
@@ -98,12 +98,6 @@ namespace AutomarketPro.Services
                 if (IsScanning)
                 {
                     LogWarning("[AutoMarket] [SCAN] Already scanning! Please wait for current scan to finish.");
-                    return false;
-                }
-                
-                if (Plugin == null)
-                {
-                    LogError("[AutoMarket] [SCAN] Plugin reference is null");
                     return false;
                 }
                 
@@ -139,7 +133,7 @@ namespace AutomarketPro.Services
                 {
                     // Never guess a world: prices from the wrong region would drive wrong list/vendor decisions
                     LogError("[AutoMarket] [SCAN] Could not determine your current world - scan aborted");
-                    Plugin?.PrintChat("[AutoMarket] Could not determine your current world. Make sure you are logged in, then try again.");
+                    Plugin.PrintChat("[AutoMarket] Could not determine your current world. Make sure you are logged in, then try again.");
                     return false;
                 }
                 
@@ -152,16 +146,14 @@ namespace AutomarketPro.Services
                 DataCenterPriceCache.Clear();
                 
                 // Send chat message when scanning starts
-                Plugin?.PrintChat("[AutoMarket] Scanning inventory started...");
+                Plugin.PrintChat("[AutoMarket] Scanning inventory started...");
                 
                 // Small delay before first scan to let game fully initialize (prevents crashes on first use)
                 await Task.Delay(550, CancelToken.Token);
                 
                 // Run inventory scan on framework thread to avoid race conditions with UI rendering
                 // This is critical - accessing unsafe memory from background threads can cause crashes
-#pragma warning disable CS8602
                 await Plugin.Framework.RunOnFrameworkThread(() =>
-#pragma warning restore CS8602
                 {
                     try
                     {
@@ -176,7 +168,7 @@ namespace AutomarketPro.Services
                 if (workingItems.Count == 0)
                 {
                     // Send chat message when scanning completes with no items
-                    Plugin?.PrintChat("[AutoMarket] Scanning complete! No items found.");
+                    Plugin.PrintChat("[AutoMarket] Scanning complete! No items found.");
                     return true;
                 }
                 
@@ -186,7 +178,7 @@ namespace AutomarketPro.Services
                 ScannedItems = EvaluateProfitability(workingItems);
                 
                 // Send chat message when scanning completes successfully
-                Plugin?.PrintChat($"[AutoMarket] Scanning complete! Found {workingItems.Count} items.");
+                Plugin.PrintChat($"[AutoMarket] Scanning complete! Found {workingItems.Count} items.");
                 
                 ScanComplete?.Invoke();
                 
@@ -219,17 +211,7 @@ namespace AutomarketPro.Services
         /// Safely gets InventoryManager with retry logic (up to 5 attempts).
         /// Returns null if all attempts fail.
         /// </summary>
-        private unsafe InventoryManager* GetInventoryManagerSafe()
-        {
-            try
-            {
-                return InventoryManager.Instance();
-            }
-            catch
-            {
-                return null;
-            }
-        }
+        private unsafe InventoryManager* GetInventoryManagerSafe() => InventoryManager.Instance();
 
         private unsafe void ScanInventory(List<ScannedItem> results)
         {

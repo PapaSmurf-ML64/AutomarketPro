@@ -26,11 +26,6 @@ namespace AutomarketPro.Automation
                     {
                         result = action();
                     }
-                    catch (System.AccessViolationException ex)
-                    {
-                        LogError?.Invoke("Access violation in UI operation", ex);
-                        result = false;
-                    }
                     catch (Exception ex)
                     {
                         LogError?.Invoke("Error in UI operation", ex);
@@ -60,11 +55,6 @@ namespace AutomarketPro.Automation
                     try
                     {
                         result = func();
-                    }
-                    catch (System.AccessViolationException ex)
-                    {
-                        LogError?.Invoke("Access violation in UI operation", ex);
-                        result = fallback;
                     }
                     catch (Exception ex)
                     {
@@ -101,6 +91,37 @@ namespace AutomarketPro.Automation
         }
 
         /// <summary>
+        /// Gets an addon by name if it exists and is ready (and visible, if requested). Framework thread only.
+        /// This is the one place the find / null-check / ready-check pattern lives.
+        /// </summary>
+        protected unsafe bool TryGetReadyAddon(string name, out FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase* addon, bool requireVisible = false)
+        {
+            if (ECommons.GenericHelpers.TryGetAddonByName(name, out addon)
+                && addon != null
+                && ECommons.GenericHelpers.IsAddonReady(addon)
+                && (!requireVisible || addon->IsVisible))
+                return true;
+
+            addon = null;
+            return false;
+        }
+
+        /// <summary>
+        /// Typed variant of <see cref="TryGetReadyAddon(string, out FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase*, bool)"/>
+        /// for addon structs that begin with an AtkUnitBase (AddonRetainerSell, AddonContextMenu, ...).
+        /// </summary>
+        protected unsafe bool TryGetReadyAddon<T>(string name, out T* addon, bool requireVisible = false) where T : unmanaged
+        {
+            if (TryGetReadyAddon(name, out FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase* baseAddon, requireVisible))
+            {
+                addon = (T*)baseAddon;
+                return true;
+            }
+            addon = null;
+            return false;
+        }
+
+        /// <summary>
         /// Logs (in debug mode) when game memory is touched off the framework thread, to catch regressions.
         /// </summary>
         protected void AssertFrameworkThread(string caller)
@@ -118,10 +139,6 @@ namespace AutomarketPro.Automation
                     try
                     {
                         action();
-                    }
-                    catch (System.AccessViolationException ex)
-                    {
-                        LogError?.Invoke("Access violation in UI operation", ex);
                     }
                     catch (Exception ex)
                     {

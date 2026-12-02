@@ -321,21 +321,34 @@ namespace AutomarketPro
             }
         }
         
+        private string? _lastTickError;
+        
+        /// <summary>
+        /// Runs every frame: while automation is running, clicks through retainer Talk dialogs.
+        /// </summary>
         private unsafe void Tick(IFramework framework)
         {
             try
             {
                 if (Automation != null && Automation.Running
                     && ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>("Talk", out var talkAddon)
+                    && talkAddon != null
                     && talkAddon->IsVisible
                     && ECommons.GenericHelpers.IsAddonReady(talkAddon))
                 {
-                    var talkMaster = new ECommons.UIHelpers.AddonMasterImplementations.AddonMaster.Talk((nint)talkAddon);
-                    talkMaster.Click();
+                    new ECommons.UIHelpers.AddonMasterImplementations.AddonMaster.Talk((nint)talkAddon).Click();
+                }
+                _lastTickError = null;
+            }
+            catch (Exception ex)
+            {
+                // Log each distinct failure once instead of every frame
+                if (ex.Message != _lastTickError)
+                {
+                    _lastTickError = ex.Message;
+                    LogError("[AutoMarket] Error auto-advancing Talk dialog", ex);
                 }
             }
-            catch (System.AccessViolationException) { }
-            catch { }
         }
         
         public void Dispose()
