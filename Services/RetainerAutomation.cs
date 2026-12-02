@@ -30,6 +30,7 @@ namespace AutomarketPro.Services
         /// </summary>
         public bool InteractingWithRetainers => IsRunning && !IsPaused && !IsWaitingForNextCycle;
         public event Action<string>? StatusUpdate;
+        private readonly SummoningBell Bell;
         
         public RetainerAutomation(AutomarketPro.AutomarketProPlugin plugin, MarketScanner scanner)
         {
@@ -39,12 +40,15 @@ namespace AutomarketPro.Services
             // Initialize automation helpers
             RetainerInteraction = new RetainerInteraction(plugin);
             ItemListing = new ItemListing(plugin);
+            Bell = new SummoningBell(plugin);
             
             // Wire up logging delegates
             RetainerInteraction.Log = (msg) => Plugin.MainWindow?.Log(msg);
             RetainerInteraction.LogError = (msg, ex) => Plugin.MainWindow?.LogError(msg, ex);
             ItemListing.Log = (msg) => Plugin.MainWindow?.Log(msg);
             ItemListing.LogError = (msg, ex) => Plugin.MainWindow?.LogError(msg, ex);
+            Bell.Log = (msg) => Plugin.MainWindow?.Log(msg);
+            Bell.LogError = (msg, ex) => Plugin.MainWindow?.LogError(msg, ex);
             
             // Set up callback for checking retainer listing count (used during batching)
             
@@ -80,6 +84,12 @@ namespace AutomarketPro.Services
             {
                 StatusUpdate?.Invoke("Starting automation cycle...");
                 Log("[AutoMarket] Starting full automation cycle");
+                
+                if (!await Bell.EnsureRetainerListOpen(cts.Token))
+                {
+                    StatusUpdate?.Invoke("No summoning bell in range");
+                    return;
+                }
                 
                 Log("[AutoMarket] Proceeding with automation...");
                 
@@ -140,6 +150,7 @@ namespace AutomarketPro.Services
                 {
                     Log("[AutoMarket] No items to process!");
                     StatusUpdate?.Invoke("No items to process");
+                    await Bell.CloseRetainerList(cts.Token);
                     return;
                 }
                 
@@ -165,6 +176,7 @@ namespace AutomarketPro.Services
                 // Send chat message when automation completes successfully
                 Plugin.PrintChat($"[AutoMarket] Automation complete! Listed {LastRunSummary.ItemsListed} items, vendored {LastRunSummary.ItemsVendored} items.");
                 
+                await Bell.CloseRetainerList(cts.Token);
                 StatusUpdate?.Invoke("Automation complete!");
             }
             catch (OperationCanceledException)
@@ -372,19 +384,10 @@ namespace AutomarketPro.Services
                 await WaitWhilePausedAsync(token);
             }
             
-            // Close retainer windows if we have more items for next retainer OR if retainer is full
-            bool needsNextRetainer = (profitable.Count > 0 || unprofitable.Count > 0) || ItemListing.SessionListingCount >= maxListings;
-
-            if (needsNextRetainer)
-            {
-                Log($"[AutoMarket] Closing retainer {retainerIndex} - {profitable.Count} profitable, {unprofitable.Count} unprofitable items remaining, {ItemListing.SessionListingCount}/{maxListings} listings");
-                
-                // Close RetainerSell window first (pass weVendored flag)
-                await ItemListing.CloseRetainerWindow(weVendored, token);
-                
-                // Close RetainerList window to return to retainer selection (pass weVendored flag)
-                await ItemListing.CloseRetainerList(weVendored, token);
-            }
+            // Back out to the retainer list (the bell is closed once the whole cycle is done)
+            Log($"[AutoMarket] Closing retainer {retainerIndex} - {profitable.Count} profitable, {unprofitable.Count} unprofitable items remaining, {ItemListing.SessionListingCount}/{maxListings} listings");
+            await ItemListing.CloseRetainerWindow(weVendored, token);
+            await ItemListing.CloseRetainerList(weVendored, token);
             
         }
         
@@ -406,6 +409,12 @@ namespace AutomarketPro.Services
                 {
                     StatusUpdate?.Invoke("Starting reprice...");
                     Log("[AutoMarket] Starting reprice cycle");
+
+                    if (!await Bell.EnsureRetainerListOpen(cts.Token))
+                    {
+                        StatusUpdate?.Invoke("No summoning bell in range");
+                        break;
+                    }
 
                     int retainerCount = RetainerInteraction.GetRetainerCount();
                     if (retainerCount == 0)
@@ -445,6 +454,7 @@ namespace AutomarketPro.Services
                         await Task.Delay((int)(Plugin.Configuration.RetainerDelay * 1.1), cts.Token);
                     }
 
+                    await Bell.CloseRetainerList(cts.Token);
                     Plugin.PrintChat($"[AutoMarket] Reprice complete! Adjusted {totals.Adjusted}, already lowest {totals.AlreadyLowest}"
                         + (totals.BelowVendorFloor > 0 ? $", held at vendor floor {totals.BelowVendorFloor}" : "")
                         + (totals.Failed > 0 ? $", failed {totals.Failed}" : "") + ".");
@@ -525,6 +535,12 @@ namespace AutomarketPro.Services
                 StatusUpdate?.Invoke("Starting clear...");
                 Log("[AutoMarket] Starting clear cycle");
 
+                if (!await Bell.EnsureRetainerListOpen(cts.Token))
+                {
+                    StatusUpdate?.Invoke("No summoning bell in range");
+                    return;
+                }
+
                 int retainerCount = RetainerInteraction.GetRetainerCount();
                 if (retainerCount == 0)
                 {
@@ -563,21 +579,15 @@ namespace AutomarketPro.Services
                         stoppedEarly = true;
                     }
 
-                    // Close windows if there are more retainers to process, or we stopped early
-                    bool moreRetainers = !stoppedEarly && retainerIndex < retainerCount - 1
-                        && Enumerable.Range(retainerIndex + 1, retainerCount - retainerIndex - 1)
-                                     .Any(r => !config.ClearExcludedRetainers.Contains(r));
-                    if (moreRetainers || stoppedEarly)
-                    {
-                        await ItemListing.CloseRetainerWindow(false, cts.Token);
-                        await ItemListing.CloseRetainerList(false, cts.Token);
-                    }
+                    await ItemListing.CloseRetainerWindow(false, cts.Token);
+                    await ItemListing.CloseRetainerList(false, cts.Token);
 
                     if (stoppedEarly) break;
 
                     await Task.Delay((int)(Plugin.Configuration.RetainerDelay * 1.1), cts.Token);
                 }
 
+                await Bell.CloseRetainerList(cts.Token);
                 if (!stoppedEarly)
                 {
                     Plugin.PrintChat($"[AutoMarket] Clear complete! Withdrew {totalWithdrawn} item(s) to {destination}.");

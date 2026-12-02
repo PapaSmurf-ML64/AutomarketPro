@@ -23,6 +23,18 @@ namespace AutomarketPro.Tests
         }
 
         [Fact]
+        public void Threshold_IsPerItemNotPerStack()
+        {
+            // 50 gil over vendor each is below the 100 per-item threshold, even though 500 of them make 25,000
+            var r = Profitability.Evaluate(Item(market: 61, vendor: 10, qty: 500), Default);
+            Assert.Equal(50, r.ProfitPerItem);
+            Assert.False(r.IsProfitable);
+
+            var dc = Profitability.Evaluate(Item(vendor: 10, qty: 500, dcPrice: 61), Default);
+            Assert.False(dc.IsProfitable);
+        }
+
+        [Fact]
         public void LowMargin_IsNotProfitable()
         {
             var r = Profitability.Evaluate(Item(market: 50, vendor: 10, qty: 1), Default);

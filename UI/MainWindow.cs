@@ -729,6 +729,8 @@ namespace AutomarketPro.UI
                     var minProfitThreshold = config.MinProfitThreshold;
                     if (DragIntClamped("Min Profit Threshold", ref minProfitThreshold, 1, Configuration.MinProfitRange))
                         config.MinProfitThreshold = minProfitThreshold;
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip("Minimum gil per item that listing must earn over the vendor price.\nItems below it are vendored instead, however many you have.");
 
                     var autoUndercut = config.AutoUndercut;
                     if (ImGui.Checkbox("Auto-undercut lowest price", ref autoUndercut))

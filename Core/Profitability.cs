@@ -46,7 +46,7 @@ namespace AutomarketPro.Core
                     : cachedPrice;
                 int margin = (int)listing - (int)item.VendorPrice;
                 long total = (long)margin * item.Quantity;
-                return new ProfitResult(cachedPrice, listing, margin, total, total > settings.MinProfitThreshold);
+                return new ProfitResult(cachedPrice, listing, margin, total, margin > settings.MinProfitThreshold);
             }
 
             // Normal evaluation. A recent sale price is trusted over the board when the board looks
@@ -69,7 +69,8 @@ namespace AutomarketPro.Core
             int profitMargin = (int)expectedSalePrice - (int)item.VendorPrice;
             long totalProfit = (long)profitMargin * item.Quantity;
 
-            return new ProfitResult(item.MarketPrice, listingPrice, profitMargin, totalProfit, totalProfit > settings.MinProfitThreshold);
+            // The threshold is per item: a big stack of near-vendor-price items is still worth vendoring
+            return new ProfitResult(item.MarketPrice, listingPrice, profitMargin, totalProfit, profitMargin > settings.MinProfitThreshold);
         }
     }
 }

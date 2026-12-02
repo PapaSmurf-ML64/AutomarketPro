@@ -77,8 +77,9 @@ namespace AutomarketPro.Automation
                         }
                     }
                     
-                    // Calculate quantity for this batch: min of (99 max per listing, remaining quantity needed, actual quantity in slot)
-                    int batchQuantity = Math.Min(99, Math.Min(remainingQuantity, actualSlotQuantity));
+                    // Units in this listing: capped by the item's per-listing limit (1 for song orchestrion
+                    // rolls, 99 otherwise), what's left to list, and what this slot holds
+                    int batchQuantity = Math.Min(item.MaxUnitsPerListing, Math.Min(remainingQuantity, actualSlotQuantity));
                     
                     if (batchQuantity <= 0)
                     {

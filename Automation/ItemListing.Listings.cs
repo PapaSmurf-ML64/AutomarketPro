@@ -122,7 +122,7 @@ namespace AutomarketPro.Automation
             {
                 if (token.IsCancellationRequested) return false;
                 
-                string adjustPriceText = GetAddonText(5481, "Adjust Price");
+                string adjustPriceText = GetAddonText(959, "Adjust Price");
                 bool clicked = await ClickContextMenuEntryAsync("Adjust Price", text =>
                     text.Equals(adjustPriceText, StringComparison.OrdinalIgnoreCase)
                     || text.Contains("Adjust Price", StringComparison.OrdinalIgnoreCase)
@@ -147,15 +147,17 @@ namespace AutomarketPro.Automation
         {
             try
             {
-                string toPlayer = GetAddonText(5482, "Return Items to Inventory");
+                string toPlayer = GetAddonText(976, "Return Items to Inventory");
+                string toRetainer = GetAddonText(958, "Return to Retainer");
                 bool IsToPlayer(string text) => text.Equals(toPlayer, StringComparison.OrdinalIgnoreCase)
                     || text.Equals("Return Items to Inventory", StringComparison.OrdinalIgnoreCase);
 
                 // The retainer entry is matched by name: the old loose "contains Return" check also
                 // matched the player entry, which comes first, so items went to the player instead.
-                bool clicked = await ClickContextMenuEntryAsync(toRetainerBag ? "Return Items to Retainer" : toPlayer,
+                bool clicked = await ClickContextMenuEntryAsync(toRetainerBag ? toRetainer : toPlayer,
                     text => toRetainerBag
-                        ? !IsToPlayer(text) && text.Contains("Retainer", StringComparison.OrdinalIgnoreCase)
+                        ? text.Equals(toRetainer, StringComparison.OrdinalIgnoreCase)
+                          || (!IsToPlayer(text) && text.Contains("Retainer", StringComparison.OrdinalIgnoreCase))
                         : IsToPlayer(text), token);
                 if (!clicked) return false;
 

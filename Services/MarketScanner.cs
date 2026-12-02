@@ -305,7 +305,8 @@ namespace AutomarketPro.Services
                         StackSize = itemData.StackSize,
                         InventoryType = type,
                         InventorySlot = i,
-                        CanBeListedOnMarketBoard = canBeListedOnMB
+                        CanBeListedOnMarketBoard = canBeListedOnMB,
+                        MaxUnitsPerListing = ListingRules.MaxUnitsPerListing(itemData.ItemUICategory.RowId, itemData.ItemAction.RowId != 0)
                     };
                     
                     var existing = results.FirstOrDefault(x => x.ItemId == item.ItemId && x.IsHQ == item.IsHQ);
