@@ -419,7 +419,6 @@ namespace AutomarketPro.UI
                     if (ImGui.Button("[X] Stop", new Vector2(130, 25)))
                     {
                         Automation.StopAutomation();
-                        Scanner.StopScanning();
                     }
                     
                     if (Automation.Running)

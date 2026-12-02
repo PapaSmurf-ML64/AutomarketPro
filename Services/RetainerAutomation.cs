@@ -40,7 +40,6 @@ namespace AutomarketPro.Services
             ItemListing.LogError = (msg, ex) => Plugin.MainWindow?.LogError(msg, ex);
             
             // Set up callback for checking retainer listing count (used during batching)
-            ItemListing.GetRetainerListingCount = (index) => RetainerInteraction.GetRetainerMarketItemCount(index);
             
             // Lets per-listing loops (reprice, clear) honour Pause between items
             ItemListing.WaitIfPaused = WaitWhilePausedAsync;
@@ -78,6 +77,7 @@ namespace AutomarketPro.Services
                 Log("[AutoMarket] Proceeding with automation...");
                 
                 var scanSuccess = await Scanner.StartScanning();
+                cts.Token.ThrowIfCancellationRequested();
                 if (!scanSuccess)
                 {
                     StatusUpdate?.Invoke("Scan failed!");
@@ -85,10 +85,8 @@ namespace AutomarketPro.Services
                 }
                 
                 // Wait for scan to complete
-                while (Scanner.Scanning && !cts.Token.IsCancellationRequested)
-                {
-                    await Task.Delay(66);
-                }
+                while (Scanner.Scanning)
+                    await Task.Delay(66, cts.Token);
                 
                 var config = Plugin.Configuration;
                 
@@ -133,6 +131,7 @@ namespace AutomarketPro.Services
                 
                 // Process retainers
                 await ProcessRetainers(itemsToList, itemsToVendor, cts.Token);
+                cts.Token.ThrowIfCancellationRequested();
                 
                 // Summary
                 Log($"[AutoMarket] Cycle complete!");
@@ -144,6 +143,13 @@ namespace AutomarketPro.Services
                 Plugin.PrintChat($"[AutoMarket] Automation complete! Listed {LastRunSummary.ItemsListed} items, vendored {LastRunSummary.ItemsVendored} items.");
                 
                 StatusUpdate?.Invoke("Automation complete!");
+            }
+            catch (OperationCanceledException)
+            {
+                // Stopped by the user: not a failure
+                Log($"[AutoMarket] Automation stopped (listed {LastRunSummary.ItemsListed}, vendored {LastRunSummary.ItemsVendored} so far)");
+                Plugin.PrintChat($"[AutoMarket] Automation stopped. Listed {LastRunSummary.ItemsListed} items, vendored {LastRunSummary.ItemsVendored} items.");
+                StatusUpdate?.Invoke("Automation stopped");
             }
             catch (Exception ex)
             {
@@ -572,6 +578,8 @@ namespace AutomarketPro.Services
             // block has unwound, so a new cycle cannot start while the old one is still active.
             try { AutomationToken?.Cancel(); }
             catch (ObjectDisposedException) { }
+            // A full cycle starts with a scan, which has its own token
+            Scanner.StopScanning();
             IsPaused = false;
             StatusUpdate?.Invoke(IsRunning ? "Stopping automation..." : "Automation stopped");
         }
