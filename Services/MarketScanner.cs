@@ -17,7 +17,10 @@ namespace AutomarketPro.Services
     {
         private readonly AutomarketProPlugin Plugin;
         private readonly HttpClient HttpClient;
-        private List<ScannedItem> ScannedItems = new();
+        // Published scan results. Never mutated after publishing: a scan builds a separate working
+        // list and swaps the reference in when done, so the UI (framework thread) can enumerate
+        // this safely while a background scan is running.
+        private volatile IReadOnlyList<ScannedItem> ScannedItems = Array.Empty<ScannedItem>();
         private bool IsScanning = false;
         private CancellationTokenSource? CancelToken;
         private string? CachedWorldName = null;
@@ -25,7 +28,7 @@ namespace AutomarketPro.Services
         // Key: (ItemId, IsHQ) -> Value: lowest price
         private Dictionary<(uint ItemId, bool IsHQ), uint> DataCenterPriceCache = new Dictionary<(uint ItemId, bool IsHQ), uint>();
         
-        public IReadOnlyList<ScannedItem> Items => ScannedItems.AsReadOnly();
+        public IReadOnlyList<ScannedItem> Items => ScannedItems;
         public bool Scanning => IsScanning;
         public event Action? ScanComplete;
         
@@ -123,7 +126,8 @@ namespace AutomarketPro.Services
                 }
                 
                 IsScanning = true;
-                ScannedItems.Clear();
+                ScannedItems = Array.Empty<ScannedItem>();
+                var workingItems = new List<ScannedItem>();
                 CancelToken = new CancellationTokenSource();
                 
                 // Reset data center price cache on every scan
@@ -143,7 +147,7 @@ namespace AutomarketPro.Services
                 {
                     try
                     {
-                        ScanInventory();
+                        ScanInventory(workingItems);
                     }
                     catch (Exception ex)
                     {
@@ -151,25 +155,20 @@ namespace AutomarketPro.Services
                     }
                 });
                 
-                if (ScannedItems.Count == 0)
+                if (workingItems.Count == 0)
                 {
                     // Send chat message when scanning completes with no items
                     Plugin?.PrintChat("[AutoMarket] Scanning complete! No items found.");
                     return true;
                 }
                 
-                await FetchMarketPrices(CancelToken.Token);
-                EvaluateProfitability();
+                await FetchMarketPrices(workingItems, CancelToken.Token);
+                
+                // Publish the finished, sorted results in a single reference swap
+                ScannedItems = EvaluateProfitability(workingItems);
                 
                 // Send chat message when scanning completes successfully
-                if (ScannedItems != null)
-                {
-                    Plugin?.PrintChat($"[AutoMarket] Scanning complete! Found {ScannedItems.Count} items.");
-                }
-                else
-                {
-                    Plugin?.PrintChat("[AutoMarket] Scanning complete!");
-                }
+                Plugin?.PrintChat($"[AutoMarket] Scanning complete! Found {workingItems.Count} items.");
                 
                 ScanComplete?.Invoke();
                 
@@ -214,7 +213,7 @@ namespace AutomarketPro.Services
             }
         }
 
-        private unsafe void ScanInventory()
+        private unsafe void ScanInventory(List<ScannedItem> results)
         {
             var inventoryManager = GetInventoryManagerSafe();
             if (inventoryManager == null || Plugin.DataManager == null)
@@ -289,7 +288,7 @@ namespace AutomarketPro.Services
                         CanBeListedOnMarketBoard = canBeListedOnMB
                     };
                     
-                    var existing = ScannedItems.FirstOrDefault(x => x.ItemId == item.ItemId && x.IsHQ == item.IsHQ);
+                    var existing = results.FirstOrDefault(x => x.ItemId == item.ItemId && x.IsHQ == item.IsHQ);
                     if (existing != null)
                     {
                         existing.Quantity += item.Quantity;
@@ -298,7 +297,7 @@ namespace AutomarketPro.Services
                     }
                     else
                     {
-                        ScannedItems.Add(item);
+                        results.Add(item);
                     }
                 }
             }
@@ -413,12 +412,12 @@ namespace AutomarketPro.Services
             return "Aether";
         }
         
-        private async Task FetchMarketPrices(CancellationToken cancelToken)
+        private async Task FetchMarketPrices(List<ScannedItem> items, CancellationToken cancelToken)
         {
             if (Plugin.Configuration.DataCenterScan)
                 Log($"[AutoMarket] Using data center scan mode: {GetDataCenterFromWorld(CachedWorldName ?? "Excalibur")}");
 
-            foreach (var item in ScannedItems)
+            foreach (var item in items)
             {
                 if (cancelToken.IsCancellationRequested) break;
                 if (!item.CanBeListedOnMarketBoard)
@@ -430,12 +429,12 @@ namespace AutomarketPro.Services
             }
         }
         
-        private void EvaluateProfitability()
+        private IReadOnlyList<ScannedItem> EvaluateProfitability(List<ScannedItem> items)
         {
-            foreach (var item in ScannedItems)
+            foreach (var item in items)
                 EvaluateProfitabilityForItem(item);
 
-            ScannedItems = ScannedItems.OrderByDescending(i => i.TotalProfit).ToList();
+            return items.OrderByDescending(i => i.TotalProfit).ToList().AsReadOnly();
         }
         
         public List<ScannedItem> GetProfitableItems() => ScannedItems.Where(i => i.IsProfitable).ToList();
