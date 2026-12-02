@@ -2077,13 +2077,14 @@ namespace AutomarketPro.Automation
         /// Manages listed items on the retainer's market board.
         /// Adjusts prices for each listed item by undercutting the cheapest market price using Compare Price.
         /// </summary>
-        public async Task ManageListedItems(int retainerIndex, CancellationToken token, bool forceRun = false)
+        public async Task<RepriceResult> ManageListedItems(int retainerIndex, CancellationToken token, bool forceRun = false)
         {
+            var result = new RepriceResult();
             try
             {
                 if (!forceRun && !Plugin.Configuration.ManageListedItems)
                 {
-                    return;
+                    return result;
                 }
                 
                 Log?.Invoke("[AutoMarket] Starting price adjustment for listed items...");
@@ -2094,7 +2095,7 @@ namespace AutomarketPro.Automation
                 if (!retainerSellListReady)
                 {
                     LogError?.Invoke("[AutoMarket] RetainerSellList not ready for listed item management", null);
-                    return;
+                    return result;
                 }
                 
                 // Get all listed items
@@ -2102,7 +2103,7 @@ namespace AutomarketPro.Automation
                 if (listedItems.Count == 0)
                 {
                     Log?.Invoke("[AutoMarket] No items listed on retainer market board");
-                    return;
+                    return result;
                 }
                 
                 Log?.Invoke($"[AutoMarket] Adjusting prices for {listedItems.Count} listed items...");
@@ -2118,12 +2119,14 @@ namespace AutomarketPro.Automation
                     if (!await ClickListedItem(i, token))
                     {
                         LogError?.Invoke($"[AutoMarket] Failed to click listed item at slot {i + 1}", null);
+                        result.Failed++;
                         continue;
                     }
                     
                     if (!await ClickAdjustPrice(token))
                     {
                         LogError?.Invoke($"[AutoMarket] Failed to click Adjust Price for slot {i + 1}", null);
+                        result.Failed++;
                         continue;
                     }
                     
@@ -2134,6 +2137,7 @@ namespace AutomarketPro.Automation
                     if (!uiReady)
                     {
                         LogError?.Invoke("[AutoMarket] Retainer UI is not ready before Compare Price", null);
+                        result.Failed++;
                         continue;
                     }
                     
@@ -2219,6 +2223,7 @@ namespace AutomarketPro.Automation
                     {
                         LogError?.Invoke($"[AutoMarket] Could not get market price for slot {i + 1} after retries, canceling and skipping...", null);
                         await CancelRetainerSellAsync(token);
+                        result.Failed++;
                         continue;
                     }
                     
@@ -2230,6 +2235,7 @@ namespace AutomarketPro.Automation
                     uint currentPrice = listedItem.ListingPrice;
                     if (currentPrice > 0 && cheapestPrice >= currentPrice)
                     {
+                        result.AlreadyLowest++;
                         Log?.Invoke($"[AutoMarket] Slot {i + 1}: already lowest at {currentPrice:N0} gil (cheapest on board {cheapestPrice:N0}), skipping");
                         await CancelRetainerSellAsync(token);
                         await WaitForRetainerSellListAsync(token);
@@ -2242,6 +2248,7 @@ namespace AutomarketPro.Automation
                     uint vendorFloor = GetVendorPrice(listedItem.ItemId);
                     if (vendorFloor > 0 && newPrice < vendorFloor)
                     {
+                        result.BelowVendorFloor++;
                         Log?.Invoke($"[AutoMarket] Slot {i + 1}: undercut price {newPrice:N0} is below vendor price {vendorFloor:N0}, skipping");
                         await CancelRetainerSellAsync(token);
                         await WaitForRetainerSellListAsync(token);
@@ -2250,8 +2257,16 @@ namespace AutomarketPro.Automation
                     
                     Log?.Invoke($"[AutoMarket] Cheapest market price: {cheapestPrice:N0}, new undercut price: {newPrice:N0}");
                     
-                    await SetPriceInRetainerSell(newPrice, 1, token);
-                    Log?.Invoke($"[AutoMarket] Successfully adjusted price to {newPrice:N0}");
+                    if (await SetPriceInRetainerSell(newPrice, 1, token))
+                    {
+                        result.Adjusted++;
+                        Log?.Invoke($"[AutoMarket] Successfully adjusted price to {newPrice:N0}");
+                    }
+                    else
+                    {
+                        result.Failed++;
+                        LogError?.Invoke($"[AutoMarket] Failed to set new price {newPrice:N0} for slot {i + 1}", null);
+                    }
 
                     // Close ItemSearchResult if it is still open before moving to the next item.
                     // GetLowestPriceFromComparePrices reads the price but leaves the window open,
@@ -2271,12 +2286,13 @@ namespace AutomarketPro.Automation
                     await WaitForRetainerSellListAsync(token);
                 }
 
-                Log?.Invoke("[AutoMarket] Listed item price adjustment complete.");
+                Log?.Invoke($"[AutoMarket] Listed item price adjustment complete: adjusted {result.Adjusted}, already lowest {result.AlreadyLowest}, below vendor floor {result.BelowVendorFloor}, failed {result.Failed}");
             }
             catch (Exception ex)
             {
                 LogError?.Invoke($"[AutoMarket] Error managing listed items: {ex.Message}", ex);
             }
+            return result;
         }
         
         /// <summary>

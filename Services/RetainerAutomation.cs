@@ -339,7 +339,7 @@ namespace AutomarketPro.Services
                 weVendored = true; // Mark that we vendored at least one item
                 StatusUpdate?.Invoke($"Vendored {item.ItemName ?? "Item#" + item.ItemId} for {item.VendorPrice:N0} gil");
                 
-                LastRunSummary.ItemsVendored++;
+                LastRunSummary.ItemsVendored += item.Quantity;
                 LastRunSummary.EstimatedRevenue += item.VendorPrice * item.Quantity;
                 
                 // Delay between vendoring actions
@@ -366,7 +366,6 @@ namespace AutomarketPro.Services
                 await ItemListing.CloseRetainerList(weVendored, token);
             }
             
-            LastRunSummary.TotalItems = LastRunSummary.ItemsListed + LastRunSummary.ItemsVendored;
         }
         
         public async Task StartRepriceCycle()
@@ -395,7 +394,7 @@ namespace AutomarketPro.Services
                         break;
                     }
 
-                    int totalRepriced = 0;
+                    var totals = new RepriceResult();
 
                     for (int retainerIndex = 0; retainerIndex < retainerCount && !cts.Token.IsCancellationRequested; retainerIndex++)
                     {
@@ -412,10 +411,10 @@ namespace AutomarketPro.Services
                         await Task.Delay(660, cts.Token);
 
                         int listedCount = RetainerInteraction.GetRetainerMarketItemCount(retainerIndex);
-                        Log($"[AutoMarket] Retainer {retainerIndex + 1} has {listedCount} listed item(s) to reprice");
+                        Log($"[AutoMarket] Retainer {retainerIndex + 1} has {listedCount} listed item(s) to check");
 
-                        await ItemListing.ManageListedItems(retainerIndex, cts.Token, forceRun: true);
-                        totalRepriced += listedCount;
+                        var result = await ItemListing.ManageListedItems(retainerIndex, cts.Token, forceRun: true);
+                        totals.Add(result);
 
                         // Always close retainer windows after each retainer — last retainer returns
                         // to the RetainerList instead of leaving the window open.
@@ -427,9 +426,11 @@ namespace AutomarketPro.Services
 #pragma warning restore CS8602
                     }
 
-                    Plugin?.PrintChat($"[AutoMarket] Reprice complete! Updated prices for {totalRepriced} listing(s).");
+                    Plugin?.PrintChat($"[AutoMarket] Reprice complete! Adjusted {totals.Adjusted}, already lowest {totals.AlreadyLowest}"
+                        + (totals.BelowVendorFloor > 0 ? $", held at vendor floor {totals.BelowVendorFloor}" : "")
+                        + (totals.Failed > 0 ? $", failed {totals.Failed}" : "") + ".");
                     StatusUpdate?.Invoke("Reprice complete!");
-                    Log($"[AutoMarket] Reprice cycle done — processed {totalRepriced} listing(s) total");
+                    Log($"[AutoMarket] Reprice cycle done — adjusted {totals.Adjusted}, already lowest {totals.AlreadyLowest}, below vendor floor {totals.BelowVendorFloor}, failed {totals.Failed}");
 
                     // Auto-reprice: wait a random delay then run again
 #pragma warning disable CS8602

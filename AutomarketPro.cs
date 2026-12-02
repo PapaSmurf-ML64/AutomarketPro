@@ -415,11 +415,8 @@ namespace AutomarketPro
         private void ShowSummary()
         {
             var summary = Automation.GetLastRunSummary();
-            PluginLog?.Info("[AutoMarket] Last Run Summary:");
-            PluginLog?.Info($"  Total items processed: {summary.TotalItems}");
-            PluginLog?.Info($"  Items listed on MB: {summary.ItemsListed}");
-            PluginLog?.Info($"  Items vendored: {summary.ItemsVendored}");
-            PluginLog?.Info($"  Estimated revenue: {summary.EstimatedRevenue:N0} gil");
+            PrintChat($"[AutoMarket] Last run: {summary.ItemsListed} item(s) listed, {summary.ItemsVendored} vendored "
+                + $"({summary.TotalItems} total), estimated revenue {summary.EstimatedRevenue:N0} gil.");
         }
         
         private void DrawUI()
