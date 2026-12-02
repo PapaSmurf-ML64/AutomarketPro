@@ -92,6 +92,20 @@ https://raw.githubusercontent.com/bimilbimil/AutomarketPro/main/repo.json
 
 ## Testing
 
+### Unit tests
+
+Pricing and profit decisions live in Dalamud-free files under `Core/` (`PriceMath.cs`, `Profitability.cs`). The test project compiles those files directly, so the tests run anywhere without the game or Dalamud:
+
+```bash
+dotnet test tests/AutomarketPro.Tests
+```
+
+When you change list/vendor/reprice logic, put the decision in `Core/` and add a test for it. Keep Dalamud and FFXIVClientStructs types out of those files.
+
+CI (`.github/workflows/build.yml`) runs the tests and a Release build of the plugin, against the latest Dalamud dev libraries, on every push and pull request to `main`.
+
+### In-game testing
+
 Enable **Debug Logs** in the plugin Settings tab. All automation output appears in the **Debug** tab in real time. Useful areas to watch:
 
 - **Scan**: item discovery, Universalis API responses, profit decisions

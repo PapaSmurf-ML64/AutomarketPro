@@ -1,5 +1,20 @@
+using System;
+
 namespace AutomarketPro.Core
 {
+    public enum RepriceDecision
+    {
+        /// <summary>Undercut the cheapest listing.</summary>
+        Adjust,
+        /// <summary>Our listing is already the cheapest (most likely the cheapest entry is ours): leave it.</summary>
+        AlreadyLowest,
+        /// <summary>Undercutting would go below vendor price: leave it.</summary>
+        BelowVendorFloor,
+    }
+
+    /// <summary>
+    /// Pure pricing helpers. Kept free of Dalamud types so they can be unit-tested.
+    /// </summary>
     public static class PriceMath
     {
         /// <summary>
@@ -12,6 +27,34 @@ namespace AutomarketPro.Core
             if (outlierPercent <= 0)
                 return false;
             return (ulong)lowest * 100UL < (ulong)secondLowest * (ulong)outlierPercent;
+        }
+
+        /// <summary>
+        /// <paramref name="price"/> minus <paramref name="undercutAmount"/>, never below 1 gil.
+        /// </summary>
+        public static uint UndercutPrice(uint price, int undercutAmount)
+            => (uint)Math.Max(1L, (long)price - undercutAmount);
+
+        /// <summary>
+        /// Decides what to do with one of our listings given the cheapest price on the board.
+        /// </summary>
+        /// <param name="currentPrice">Our listing's current price (0 if it couldn't be read).</param>
+        /// <param name="cheapestPrice">Cheapest price on the board (after outlier filtering).</param>
+        /// <param name="vendorPrice">Vendor price of the item (0 if unknown: no floor).</param>
+        /// <param name="newPrice">The undercut price, when the decision is <see cref="RepriceDecision.Adjust"/>.</param>
+        public static RepriceDecision DecideReprice(uint currentPrice, uint cheapestPrice, uint vendorPrice, int undercutAmount, out uint newPrice)
+        {
+            newPrice = UndercutPrice(cheapestPrice, undercutAmount);
+
+            // If the cheapest is at or above our price we are already lowest; undercutting would
+            // just lower our own price every cycle.
+            if (currentPrice > 0 && cheapestPrice >= currentPrice)
+                return RepriceDecision.AlreadyLowest;
+
+            if (vendorPrice > 0 && newPrice < vendorPrice)
+                return RepriceDecision.BelowVendorFloor;
+
+            return RepriceDecision.Adjust;
         }
     }
 }

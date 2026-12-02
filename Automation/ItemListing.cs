@@ -331,8 +331,7 @@ namespace AutomarketPro.Automation
                                 var price = await GetLowestPriceFromComparePrices(item, token);
                                 if (price > 0)
                                 {
-                                    var undercutAmount = Plugin.Configuration.UndercutAmount;
-                                    lowestPrice = price > undercutAmount ? (uint)(price - undercutAmount) : 1;
+                                    lowestPrice = AutomarketPro.Core.PriceMath.UndercutPrice(price, Plugin.Configuration.UndercutAmount);
                                     break;
                                 }
                             }
@@ -2233,11 +2232,12 @@ namespace AutomarketPro.Automation
                     
                     if (token.IsCancellationRequested) break;
                     
-                    // If the cheapest listing is at or above our current price, we are already the
-                    // lowest (most likely the cheapest entry IS our own listing). Undercutting it would
-                    // just lower our own price every cycle, so leave this listing alone.
                     uint currentPrice = listedItem.ListingPrice;
-                    if (currentPrice > 0 && cheapestPrice >= currentPrice)
+                    uint vendorFloor = GetVendorPrice(listedItem.ItemId);
+                    var decision = AutomarketPro.Core.PriceMath.DecideReprice(
+                        currentPrice, cheapestPrice, vendorFloor, Plugin.Configuration.UndercutAmount, out uint newPrice);
+                    
+                    if (decision == AutomarketPro.Core.RepriceDecision.AlreadyLowest)
                     {
                         result.AlreadyLowest++;
                         Log?.Invoke($"[AutoMarket] Slot {i + 1}: already lowest at {currentPrice:N0} gil (cheapest on board {cheapestPrice:N0}), skipping");
@@ -2246,11 +2246,7 @@ namespace AutomarketPro.Automation
                         continue;
                     }
                     
-                    uint newPrice = (uint)Math.Max(1, (long)cheapestPrice - Plugin.Configuration.UndercutAmount);
-                    
-                    // Never reprice below what a vendor would pay for the item
-                    uint vendorFloor = GetVendorPrice(listedItem.ItemId);
-                    if (vendorFloor > 0 && newPrice < vendorFloor)
+                    if (decision == AutomarketPro.Core.RepriceDecision.BelowVendorFloor)
                     {
                         result.BelowVendorFloor++;
                         Log?.Invoke($"[AutoMarket] Slot {i + 1}: undercut price {newPrice:N0} is below vendor price {vendorFloor:N0}, skipping");

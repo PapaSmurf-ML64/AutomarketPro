@@ -58,6 +58,12 @@
            Text="Dalamud.dll not found in '$(DalamudLibPath)'. Launch the game once with Dalamud so it downloads its libraries, or pass -p:DalamudLibPath=/path/to/Hooks/dev/ (or set DALAMUD_HOME)." />
   </Target>
   
+  <!-- The unit test project lives under tests/ and must not be compiled into the plugin -->
+  <ItemGroup>
+    <Compile Remove="tests/**" />
+    <None Remove="tests/**" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="ECommons" Version="3.2.1.6" />
     <PackageReference Include="ImGui.NET" Version="1.89.9.1" />

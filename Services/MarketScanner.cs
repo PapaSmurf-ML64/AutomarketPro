@@ -492,75 +492,21 @@ namespace AutomarketPro.Services
         public void EvaluateProfitabilityForItem(ScannedItem item)
         {
             var config = Plugin.Configuration;
-            bool useDataCenter = config.DataCenterScan;
             
-            // If item cannot be listed on market board, automatically set to vendor
-            if (!item.CanBeListedOnMarketBoard)
-            {
-                item.MarketPrice = 0;
-                item.ListingPrice = 0;
-                item.ProfitPerItem = -(int)item.VendorPrice;
-                item.TotalProfit = -(long)(item.VendorPrice * item.Quantity);
-                item.IsProfitable = false;
-                return;
-            }
+            uint? dcCachedPrice = null;
+            if (config.DataCenterScan && DataCenterPriceCache.TryGetValue((item.ItemId, item.IsHQ), out uint cached))
+                dcCachedPrice = cached;
             
-            // Price lookup failed: never mark profitable, and callers must not vendor it either
-            if (item.PriceFetchFailed)
-            {
-                item.ListingPrice = 0;
-                item.ProfitPerItem = 0;
-                item.TotalProfit = 0;
-                item.IsProfitable = false;
-                return;
-            }
+            var result = Profitability.Evaluate(
+                new ProfitInputs(item.MarketPrice, item.RecentSalePrice, item.VendorPrice, item.Quantity,
+                                 item.CanBeListedOnMarketBoard, item.PriceFetchFailed, dcCachedPrice),
+                new ProfitSettings(config.AutoUndercut, config.UndercutAmount, config.MinProfitThreshold));
             
-            // If Data Center Scan is enabled and we have a cached price, use it directly
-            if (useDataCenter && DataCenterPriceCache.TryGetValue((item.ItemId, item.IsHQ), out uint cachedPrice))
-            {
-                item.MarketPrice = cachedPrice;
-                item.ListingPrice = config.AutoUndercut && cachedPrice > 0
-                    ? (uint)Math.Max(1, cachedPrice - config.UndercutAmount)
-                    : cachedPrice;
-
-                var cachedProfitMargin = (int)item.ListingPrice - (int)item.VendorPrice;
-                item.ProfitPerItem = cachedProfitMargin;
-                item.TotalProfit = (long)cachedProfitMargin * item.Quantity;
-                item.IsProfitable = item.TotalProfit > config.MinProfitThreshold;
-                return;
-            }
-            
-            // Normal price evaluation
-            uint priceForProfitability = item.MarketPrice;
-            bool usingRecentSale = false;
-            
-            if (item.RecentSalePrice > 0)
-            {
-                bool condition1 = item.RecentSalePrice > item.MarketPrice * 2;
-                bool condition2 = item.MarketPrice < item.VendorPrice * 2 && item.RecentSalePrice > item.VendorPrice + config.MinProfitThreshold;
-                
-                if (condition1 || condition2)
-                {
-                    priceForProfitability = item.RecentSalePrice;
-                    usingRecentSale = true;
-                }
-            }
-            
-            if (config.AutoUndercut && item.MarketPrice > 0)
-            {
-                item.ListingPrice = (uint)Math.Max(1, item.MarketPrice - config.UndercutAmount);
-            }
-            else
-            {
-                item.ListingPrice = item.MarketPrice;
-            }
-            
-            var expectedSalePrice = usingRecentSale ? priceForProfitability : item.ListingPrice;
-            var profitMargin = (int)expectedSalePrice - (int)item.VendorPrice;
-            
-            item.ProfitPerItem = profitMargin;
-            item.TotalProfit = (long)profitMargin * item.Quantity;
-            item.IsProfitable = item.TotalProfit > config.MinProfitThreshold;
+            item.MarketPrice = result.MarketPrice;
+            item.ListingPrice = result.ListingPrice;
+            item.ProfitPerItem = result.ProfitPerItem;
+            item.TotalProfit = result.TotalProfit;
+            item.IsProfitable = result.IsProfitable;
         }
         
         public void Dispose()
