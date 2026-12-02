@@ -431,7 +431,8 @@ namespace AutomarketPro.Services
         }
         
         public List<ScannedItem> GetProfitableItems() => ScannedItems.Where(i => i.IsProfitable).ToList();
-        public List<ScannedItem> GetUnprofitableItems() => ScannedItems.Where(i => !i.IsProfitable).ToList();
+        public List<ScannedItem> GetUnprofitableItems() => ScannedItems.Where(i => !i.IsProfitable && !i.PriceFetchFailed).ToList();
+        public List<ScannedItem> GetPriceFailedItems() => ScannedItems.Where(i => i.PriceFetchFailed).ToList();
         
         /// <summary>
         /// Fetches market price for a single item (used for listed item management).
@@ -447,6 +448,7 @@ namespace AutomarketPro.Services
                     return;
                 }
                 
+                item.PriceFetchFailed = false;
                 string world = CachedWorldName ?? "Excalibur";
                 bool useDataCenter = Plugin.Configuration.DataCenterScan;
                 string location = useDataCenter ? GetDataCenterFromWorld(world) : world;
@@ -501,12 +503,15 @@ namespace AutomarketPro.Services
             }
             catch (OperationCanceledException)
             {
-                item.MarketPrice = item.VendorPrice;
+                // Price unknown - flag it so the item is neither listed nor vendored on a guess
+                item.MarketPrice = 0;
+                item.PriceFetchFailed = true;
             }
             catch (Exception ex)
             {
                 LogError($"Failed to fetch price for item {item.ItemId}", ex);
-                item.MarketPrice = item.VendorPrice;
+                item.MarketPrice = 0;
+                item.PriceFetchFailed = true;
             }
         }
         
@@ -525,6 +530,16 @@ namespace AutomarketPro.Services
                 item.ListingPrice = 0;
                 item.ProfitPerItem = -(int)item.VendorPrice;
                 item.TotalProfit = -(long)(item.VendorPrice * item.Quantity);
+                item.IsProfitable = false;
+                return;
+            }
+            
+            // Price lookup failed: never mark profitable, and callers must not vendor it either
+            if (item.PriceFetchFailed)
+            {
+                item.ListingPrice = 0;
+                item.ProfitPerItem = 0;
+                item.TotalProfit = 0;
                 item.IsProfitable = false;
                 return;
             }

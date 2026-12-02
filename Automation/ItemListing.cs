@@ -1247,18 +1247,24 @@ namespace AutomarketPro.Automation
                 await Task.Delay(330, token); // Give time for confirmation dialog to appear
                 
                 // Check for confirmation dialog (SelectYesno)
-                bool confirmationClicked = false;
-                unsafe
+                // Must run on the framework thread: reading the addon and firing its callback from
+                // the async task thread races with the game's UI update and can crash the client.
+                bool confirmationClicked = await RunOnFrameworkThreadAsync(() =>
                 {
-                    if (ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>("SelectYesno", out var yesnoAddon)
-                        && yesnoAddon->IsVisible
-                        && ECommons.GenericHelpers.IsAddonReady(yesnoAddon))
+                    unsafe
                     {
-                        Log?.Invoke("[AutoMarket] Found confirmation dialog, clicking Yes...");
-                        ECommons.Automation.Callback.Fire(yesnoAddon, true, 0);
-                        confirmationClicked = true;
+                        if (ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>("SelectYesno", out var yesnoAddon)
+                            && yesnoAddon != null
+                            && yesnoAddon->IsVisible
+                            && ECommons.GenericHelpers.IsAddonReady(yesnoAddon))
+                        {
+                            Log?.Invoke("[AutoMarket] Found confirmation dialog, clicking Yes...");
+                            ECommons.Automation.Callback.Fire(yesnoAddon, true, 0);
+                            return true;
+                        }
+                        return false;
                     }
-                }
+                });
                 
                 if (confirmationClicked)
                 {
@@ -2540,31 +2546,36 @@ namespace AutomarketPro.Automation
                     if (cheapestPrice == 0)
                     {
                         LogError?.Invoke($"[AutoMarket] Could not get market price for slot {i + 1} after retries, canceling and skipping...", null);
-                        
-                        await RunOnFrameworkThreadAsync(() =>
-                        {
-                            unsafe
-                            {
-                                if (ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>("ItemSearchResult", out var isr)
-                                    && isr != null && ECommons.GenericHelpers.IsAddonReady(isr))
-                                    isr->Close(true);
-
-                                if (ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Client.UI.AddonRetainerSell>("RetainerSell", out var rs)
-                                    && rs != null && ECommons.GenericHelpers.IsAddonReady(&rs->AtkUnitBase))
-                                {
-                                    ECommons.Automation.Callback.Fire(&rs->AtkUnitBase, true, 1);
-                                    rs->AtkUnitBase.Close(true);
-                                }
-                            }
-                        });
-                        
-                        await Task.Delay(220, token);
+                        await CancelRetainerSellAsync(token);
                         continue;
                     }
                     
                     if (token.IsCancellationRequested) break;
                     
-                    uint newPrice = (uint)Math.Max(1, cheapestPrice - Plugin.Configuration.UndercutAmount);
+                    // If the cheapest listing is at or above our current price, we are already the
+                    // lowest (most likely the cheapest entry IS our own listing). Undercutting it would
+                    // just lower our own price every cycle, so leave this listing alone.
+                    uint currentPrice = listedItem.ListingPrice;
+                    if (currentPrice > 0 && cheapestPrice >= currentPrice)
+                    {
+                        Log?.Invoke($"[AutoMarket] Slot {i + 1}: already lowest at {currentPrice:N0} gil (cheapest on board {cheapestPrice:N0}), skipping");
+                        await CancelRetainerSellAsync(token);
+                        await WaitForRetainerSellListAsync(token);
+                        continue;
+                    }
+                    
+                    uint newPrice = (uint)Math.Max(1, (long)cheapestPrice - Plugin.Configuration.UndercutAmount);
+                    
+                    // Never reprice below what a vendor would pay for the item
+                    uint vendorFloor = GetVendorPrice(listedItem.ItemId);
+                    if (vendorFloor > 0 && newPrice < vendorFloor)
+                    {
+                        Log?.Invoke($"[AutoMarket] Slot {i + 1}: undercut price {newPrice:N0} is below vendor price {vendorFloor:N0}, skipping");
+                        await CancelRetainerSellAsync(token);
+                        await WaitForRetainerSellListAsync(token);
+                        continue;
+                    }
+                    
                     Log?.Invoke($"[AutoMarket] Cheapest market price: {cheapestPrice:N0}, new undercut price: {newPrice:N0}");
                     
                     await SetPriceInRetainerSell(newPrice, 1, token);
@@ -2585,21 +2596,7 @@ namespace AutomarketPro.Automation
                         }
                     });
 
-                    // Wait for RetainerSellList to be visible again before clicking the next item.
-                    for (int waitAttempt = 0; waitAttempt < 30 && !token.IsCancellationRequested; waitAttempt++)
-                    {
-                        await Task.Delay(110, token);
-                        bool listReady = false;
-                        unsafe
-                        {
-                            if (ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>("RetainerSellList", out var rsl)
-                                && rsl != null && ECommons.GenericHelpers.IsAddonReady(rsl) && rsl->IsVisible)
-                            {
-                                listReady = true;
-                            }
-                        }
-                        if (listReady) break;
-                    }
+                    await WaitForRetainerSellListAsync(token);
                 }
 
                 Log?.Invoke("[AutoMarket] Listed item price adjustment complete.");
@@ -2607,6 +2604,65 @@ namespace AutomarketPro.Automation
             catch (Exception ex)
             {
                 LogError?.Invoke($"[AutoMarket] Error managing listed items: {ex.Message}", ex);
+            }
+        }
+        
+        /// <summary>
+        /// Closes ItemSearchResult and cancels the open RetainerSell window without changing the price.
+        /// </summary>
+        private async Task CancelRetainerSellAsync(CancellationToken token)
+        {
+            await RunOnFrameworkThreadAsync(() =>
+            {
+                unsafe
+                {
+                    if (ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>("ItemSearchResult", out var isr)
+                        && isr != null && ECommons.GenericHelpers.IsAddonReady(isr))
+                        isr->Close(true);
+
+                    if (ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Client.UI.AddonRetainerSell>("RetainerSell", out var rs)
+                        && rs != null && ECommons.GenericHelpers.IsAddonReady(&rs->AtkUnitBase))
+                    {
+                        ECommons.Automation.Callback.Fire(&rs->AtkUnitBase, true, 1);
+                        rs->AtkUnitBase.Close(true);
+                    }
+                }
+            });
+            
+            await Task.Delay(220, token);
+        }
+        
+        /// <summary>
+        /// Waits (up to ~3.3s) for RetainerSellList to be visible again. Checked on the framework thread.
+        /// </summary>
+        private async Task WaitForRetainerSellListAsync(CancellationToken token)
+        {
+            for (int waitAttempt = 0; waitAttempt < 30 && !token.IsCancellationRequested; waitAttempt++)
+            {
+                await Task.Delay(110, token);
+                bool listReady = await RunOnFrameworkThreadAsync(() =>
+                {
+                    unsafe
+                    {
+                        return ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>("RetainerSellList", out var rsl)
+                            && rsl != null && ECommons.GenericHelpers.IsAddonReady(rsl) && rsl->IsVisible;
+                    }
+                });
+                if (listReady) break;
+            }
+        }
+        
+        private uint GetVendorPrice(uint itemId)
+        {
+            if (itemId == 0 || Plugin?.DataManager == null) return 0;
+            try
+            {
+                var row = Plugin.DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>()?.GetRow(itemId);
+                return row?.PriceLow ?? 0;
+            }
+            catch
+            {
+                return 0;
             }
         }
         

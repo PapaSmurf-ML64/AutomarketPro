@@ -60,7 +60,8 @@ namespace AutomarketPro.Services
             
             IsRunning = true;
             IsPaused = false;
-            AutomationToken = new CancellationTokenSource();
+            var cts = new CancellationTokenSource();
+            AutomationToken = cts;
             LastRunSummary = new RunSummary();
             
             // Send chat message when automation starts
@@ -81,7 +82,7 @@ namespace AutomarketPro.Services
                 }
                 
                 // Wait for scan to complete
-                while (Scanner.Scanning && !AutomationToken.Token.IsCancellationRequested)
+                while (Scanner.Scanning && !cts.Token.IsCancellationRequested)
                 {
                     await Task.Delay(66);
                 }
@@ -111,6 +112,13 @@ namespace AutomarketPro.Services
                     // Normal mode: List profitable, vendor unprofitable
                     itemsToList = Scanner.GetProfitableItems();
                     itemsToVendor = Scanner.GetUnprofitableItems();
+                    
+                    var skipped = Scanner.GetPriceFailedItems();
+                    if (skipped.Count > 0)
+                    {
+                        Log($"[AutoMarket] Skipping {skipped.Count} item(s) whose market price could not be fetched: {string.Join(", ", skipped.Select(i => i.ItemName))}");
+                        Plugin?.PrintChat($"[AutoMarket] Skipped {skipped.Count} item(s) - price lookup failed. They were not listed or vendored.");
+                    }
                 }
                 
                 if (itemsToList.Count == 0 && itemsToVendor.Count == 0)
@@ -123,7 +131,7 @@ namespace AutomarketPro.Services
                 StatusUpdate?.Invoke($"Processing {itemsToList.Count} to list, {itemsToVendor.Count} to vendor...");
                 
                 // Process retainers
-                await ProcessRetainers(itemsToList, itemsToVendor, AutomationToken.Token);
+                await ProcessRetainers(itemsToList, itemsToVendor, cts.Token);
                 
                 // Summary
                 Log($"[AutoMarket] Cycle complete!");
@@ -154,10 +162,12 @@ namespace AutomarketPro.Services
             }
             finally
             {
+                // Only tear down this cycle's own token, never one belonging to a newer cycle
+                if (ReferenceEquals(AutomationToken, cts))
+                    AutomationToken = null;
+                cts.Dispose();
                 IsRunning = false;
                 IsPaused = false;
-                AutomationToken?.Dispose();
-                AutomationToken = null;
             }
         }
         
@@ -365,7 +375,8 @@ namespace AutomarketPro.Services
 
             IsRunning = true;
             IsPaused = false;
-            AutomationToken = new CancellationTokenSource();
+            var cts = new CancellationTokenSource();
+            AutomationToken = cts;
             var rng = new Random();
 
             Plugin?.PrintChat("[AutoMarket] Starting reprice cycle...");
@@ -386,33 +397,33 @@ namespace AutomarketPro.Services
 
                     int totalRepriced = 0;
 
-                    for (int retainerIndex = 0; retainerIndex < retainerCount && !AutomationToken.Token.IsCancellationRequested; retainerIndex++)
+                    for (int retainerIndex = 0; retainerIndex < retainerCount && !cts.Token.IsCancellationRequested; retainerIndex++)
                     {
                         StatusUpdate?.Invoke($"Repricing Retainer {retainerIndex + 1}...");
                         Log($"[AutoMarket] Opening Retainer {retainerIndex + 1} for reprice");
 
-                        var success = await RetainerInteraction.OpenAndSelectRetainer(retainerIndex, AutomationToken.Token);
+                        var success = await RetainerInteraction.OpenAndSelectRetainer(retainerIndex, cts.Token);
                         if (!success)
                         {
                             LogError($"[AutoMarket] Failed to open retainer {retainerIndex + 1} for repricing");
                             continue;
                         }
 
-                        await Task.Delay(660, AutomationToken.Token);
+                        await Task.Delay(660, cts.Token);
 
                         int listedCount = RetainerInteraction.GetRetainerMarketItemCount(retainerIndex);
                         Log($"[AutoMarket] Retainer {retainerIndex + 1} has {listedCount} listed item(s) to reprice");
 
-                        await ItemListing.ManageListedItems(retainerIndex, AutomationToken.Token, forceRun: true);
+                        await ItemListing.ManageListedItems(retainerIndex, cts.Token, forceRun: true);
                         totalRepriced += listedCount;
 
                         // Always close retainer windows after each retainer — last retainer returns
                         // to the RetainerList instead of leaving the window open.
-                        await ItemListing.CloseRetainerWindow(false, AutomationToken.Token);
-                        await ItemListing.CloseRetainerList(false, AutomationToken.Token);
+                        await ItemListing.CloseRetainerWindow(false, cts.Token);
+                        await ItemListing.CloseRetainerList(false, cts.Token);
 
 #pragma warning disable CS8602
-                        await Task.Delay((int)(Plugin.Configuration.RetainerDelay * 1.1), AutomationToken.Token);
+                        await Task.Delay((int)(Plugin.Configuration.RetainerDelay * 1.1), cts.Token);
 #pragma warning restore CS8602
                     }
 
@@ -424,7 +435,7 @@ namespace AutomarketPro.Services
 #pragma warning disable CS8602
                     bool autoReprice = Plugin.Configuration.AutoRepriceEnabled;
 #pragma warning restore CS8602
-                    if (autoReprice && !AutomationToken.Token.IsCancellationRequested)
+                    if (autoReprice && !cts.Token.IsCancellationRequested)
                     {
                         int minMins = Plugin.Configuration.AutoRepriceMinDelayMinutes;
                         int maxMins = Plugin.Configuration.AutoRepriceMaxDelayMinutes;
@@ -435,16 +446,16 @@ namespace AutomarketPro.Services
                         Log($"[AutoMarket] Auto-reprice: waiting {delayMins} minute(s) before next cycle");
                         Plugin?.PrintChat($"[AutoMarket] Next reprice in {delayMins} minute(s).");
 
-                        for (int remaining = totalSeconds; remaining > 0 && !AutomationToken.Token.IsCancellationRequested; remaining--)
+                        for (int remaining = totalSeconds; remaining > 0 && !cts.Token.IsCancellationRequested; remaining--)
                         {
                             int mins = remaining / 60;
                             int secs = remaining % 60;
                             StatusUpdate?.Invoke($"Next reprice in {mins}m {secs:D2}s...");
-                            await Task.Delay(1000, AutomationToken.Token);
+                            await Task.Delay(1000, cts.Token);
                         }
                     }
 
-                } while (Plugin?.Configuration?.AutoRepriceEnabled == true && !AutomationToken.Token.IsCancellationRequested);
+                } while (Plugin?.Configuration?.AutoRepriceEnabled == true && !cts.Token.IsCancellationRequested);
             }
             catch (OperationCanceledException)
             {
@@ -458,10 +469,12 @@ namespace AutomarketPro.Services
             }
             finally
             {
+                // Only tear down this cycle's own token, never one belonging to a newer cycle
+                if (ReferenceEquals(AutomationToken, cts))
+                    AutomationToken = null;
+                cts.Dispose();
                 IsRunning = false;
                 IsPaused = false;
-                AutomationToken?.Dispose();
-                AutomationToken = null;
             }
         }
 
@@ -471,7 +484,8 @@ namespace AutomarketPro.Services
 
             IsRunning = true;
             IsPaused = false;
-            AutomationToken = new CancellationTokenSource();
+            var cts = new CancellationTokenSource();
+            AutomationToken = cts;
 
             var config = Plugin.Configuration;
             bool toRetainerBag = config.ClearReturnToRetainerInventory;
@@ -494,7 +508,7 @@ namespace AutomarketPro.Services
                 int totalWithdrawn = 0;
                 bool stoppedEarly = false;
 
-                for (int retainerIndex = 0; retainerIndex < retainerCount && !AutomationToken.Token.IsCancellationRequested; retainerIndex++)
+                for (int retainerIndex = 0; retainerIndex < retainerCount && !cts.Token.IsCancellationRequested; retainerIndex++)
                 {
                     // Opt-out: skip retainers the user has explicitly excluded
                     if (config.ClearExcludedRetainers.Contains(retainerIndex)) continue;
@@ -502,16 +516,16 @@ namespace AutomarketPro.Services
                     StatusUpdate?.Invoke($"Clearing Retainer {retainerIndex + 1}...");
                     Log($"[AutoMarket] Opening Retainer {retainerIndex + 1} for clear");
 
-                    var success = await RetainerInteraction.OpenAndSelectRetainer(retainerIndex, AutomationToken.Token);
+                    var success = await RetainerInteraction.OpenAndSelectRetainer(retainerIndex, cts.Token);
                     if (!success)
                     {
                         LogError($"[AutoMarket] Failed to open retainer {retainerIndex + 1} for clearing");
                         continue;
                     }
 
-                    await Task.Delay(660, AutomationToken.Token);
+                    await Task.Delay(660, cts.Token);
 
-                    var (withdrawn, spaceFull) = await ItemListing.ClearAllListedItems(retainerIndex, toRetainerBag, AutomationToken.Token);
+                    var (withdrawn, spaceFull) = await ItemListing.ClearAllListedItems(retainerIndex, toRetainerBag, cts.Token);
                     totalWithdrawn += withdrawn;
 
                     if (spaceFull)
@@ -526,14 +540,14 @@ namespace AutomarketPro.Services
                                      .Any(r => !config.ClearExcludedRetainers.Contains(r));
                     if (moreRetainers || stoppedEarly)
                     {
-                        await ItemListing.CloseRetainerWindow(false, AutomationToken.Token);
-                        await ItemListing.CloseRetainerList(false, AutomationToken.Token);
+                        await ItemListing.CloseRetainerWindow(false, cts.Token);
+                        await ItemListing.CloseRetainerList(false, cts.Token);
                     }
 
                     if (stoppedEarly) break;
 
 #pragma warning disable CS8602
-                    await Task.Delay((int)(Plugin.Configuration.RetainerDelay * 1.1), AutomationToken.Token);
+                    await Task.Delay((int)(Plugin.Configuration.RetainerDelay * 1.1), cts.Token);
 #pragma warning restore CS8602
                 }
 
@@ -557,19 +571,23 @@ namespace AutomarketPro.Services
             }
             finally
             {
+                // Only tear down this cycle's own token, never one belonging to a newer cycle
+                if (ReferenceEquals(AutomationToken, cts))
+                    AutomationToken = null;
+                cts.Dispose();
                 IsRunning = false;
                 IsPaused = false;
-                AutomationToken?.Dispose();
-                AutomationToken = null;
             }
         }
 
         public void StopAutomation()
         {
-            AutomationToken?.Cancel();
-            IsRunning = false;
+            // Only request cancellation. IsRunning stays true until the running cycle's finally
+            // block has unwound, so a new cycle cannot start while the old one is still active.
+            try { AutomationToken?.Cancel(); }
+            catch (ObjectDisposedException) { }
             IsPaused = false;
-            StatusUpdate?.Invoke("Automation stopped");
+            StatusUpdate?.Invoke(IsRunning ? "Stopping automation..." : "Automation stopped");
         }
         
         public void PauseAutomation()
@@ -582,8 +600,8 @@ namespace AutomarketPro.Services
         
         public void Dispose()
         {
-            AutomationToken?.Cancel();
-            AutomationToken?.Dispose();
+            try { AutomationToken?.Cancel(); }
+            catch (ObjectDisposedException) { }
         }
     }
 }

@@ -637,7 +637,9 @@ namespace AutomarketPro.UI
                             ImGui.Text("0");
                         
                         ImGui.TableSetColumnIndex(8);
-                        if (item.IsProfitable)
+                        if (item.PriceFetchFailed)
+                            ImGui.TextColored(new Vector4(0.6f, 0.6f, 0.6f, 1), "→ Skip (no price)");
+                        else if (item.IsProfitable)
                             ImGui.TextColored(new Vector4(0, 1, 0, 1), "→ List on MB");
                         else
                             ImGui.TextColored(new Vector4(1, 0.5f, 0, 1), "→ Vendor");
