@@ -340,7 +340,7 @@ namespace AutomarketPro
         {
             try
             {
-                if (Automation != null && Automation.Running
+                if (Automation != null && Automation.InteractingWithRetainers
                     && ECommons.GenericHelpers.TryGetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>("Talk", out var talkAddon)
                     && talkAddon != null
                     && talkAddon->IsVisible

@@ -22,6 +22,13 @@ namespace AutomarketPro.Services
         
         public bool Running => IsRunning;
         public bool Paused => IsPaused;
+        // True during the auto-reprice countdown, when no retainer is being worked with
+        private volatile bool IsWaitingForNextCycle;
+        /// <summary>
+        /// True while a cycle is actively talking to retainers. The plugin's Talk auto-advance uses
+        /// this so it never clicks through other NPCs' dialogue while paused or between reprices.
+        /// </summary>
+        public bool InteractingWithRetainers => IsRunning && !IsPaused && !IsWaitingForNextCycle;
         public event Action<string>? StatusUpdate;
         
         public RetainerAutomation(AutomarketPro.AutomarketProPlugin plugin, MarketScanner scanner)
@@ -118,6 +125,14 @@ namespace AutomarketPro.Services
                         Log($"[AutoMarket] Skipping {skipped.Count} item(s) whose market price could not be fetched: {string.Join(", ", skipped.Select(i => i.ItemName))}");
                         Plugin.PrintChat($"[AutoMarket] Skipped {skipped.Count} item(s) - price lookup failed. They were not listed or vendored.");
                     }
+                }
+                
+                // Items with no vendor value can't be sold to a vendor; trying only wastes time and logs errors
+                var unvendorable = itemsToVendor.Where(i => i.VendorPrice == 0).ToList();
+                if (unvendorable.Count > 0)
+                {
+                    Log($"[AutoMarket] Not vendoring {unvendorable.Count} item(s) with no vendor value: {string.Join(", ", unvendorable.Select(i => i.ItemName))}");
+                    itemsToVendor = itemsToVendor.Where(i => i.VendorPrice > 0).ToList();
                 }
                 
                 if (itemsToList.Count == 0 && itemsToVendor.Count == 0)
@@ -437,13 +452,21 @@ namespace AutomarketPro.Services
                         Log($"[AutoMarket] Auto-reprice: waiting {delayMins} minute(s) before next cycle");
                         Plugin.PrintChat($"[AutoMarket] Next reprice in {delayMins} minute(s).");
 
-                        for (int remaining = totalSeconds; remaining > 0 && !cts.Token.IsCancellationRequested; remaining--)
+                        IsWaitingForNextCycle = true;
+                        try
                         {
-                            await WaitWhilePausedAsync(cts.Token); // countdown freezes while paused
-                            int mins = remaining / 60;
-                            int secs = remaining % 60;
-                            StatusUpdate?.Invoke($"Next reprice in {mins}m {secs:D2}s...");
-                            await Task.Delay(1000, cts.Token);
+                            for (int remaining = totalSeconds; remaining > 0 && !cts.Token.IsCancellationRequested; remaining--)
+                            {
+                                await WaitWhilePausedAsync(cts.Token); // countdown freezes while paused
+                                int mins = remaining / 60;
+                                int secs = remaining % 60;
+                                StatusUpdate?.Invoke($"Next reprice in {mins}m {secs:D2}s...");
+                                await Task.Delay(1000, cts.Token);
+                            }
+                        }
+                        finally
+                        {
+                            IsWaitingForNextCycle = false;
                         }
                     }
 

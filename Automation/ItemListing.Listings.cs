@@ -343,7 +343,7 @@ namespace AutomarketPro.Automation
 
         /// <summary>True if the destination for withdrawn listings has at least one free slot.</summary>
         private Task<bool> HasFreeSlotAsync(bool retainerBag)
-            => RunOnFrameworkThreadAsync(() => CountFreeSlots(retainerBag ? RetainerBags : PlayerInventories) > 0, false);
+            => RunOnFrameworkThreadAsync(() => CountFreeSlots(retainerBag ? GameInventory.RetainerBags : GameInventory.PlayerBags) > 0, false);
 
         /// <summary>
         /// Opens the context menu for a listed item and clicks the appropriate "return" entry.

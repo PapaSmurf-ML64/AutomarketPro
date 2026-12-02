@@ -376,15 +376,23 @@ namespace AutomarketPro.Automation
                     }
                 });
                 
-                // Wait for callback to process (outside unsafe block)
                 if (!optionFound)
                 {
+                    // The retainer is open but stuck on its menu: back out so the next retainer can be selected
+                    await RunOnFrameworkThreadAsync(() =>
+                    {
+                        unsafe { if (TryGetReadyAddon("SelectString", out var menu)) menu->Close(true); }
+                    });
                     return false;
                 }
                 
                 await Task.Delay(100, token);
                 await Task.Delay(330, token);
                 return true;
+            }
+            catch (OperationCanceledException)
+            {
+                throw; // Stop: the caller's cycle unwinds
             }
             catch (NullReferenceException nre)
             {

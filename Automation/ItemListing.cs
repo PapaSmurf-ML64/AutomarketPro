@@ -194,14 +194,6 @@ namespace AutomarketPro.Automation
             }, false);
         }
 
-        private static readonly InventoryType[] PlayerInventories =
-        {
-            InventoryType.Inventory1,
-            InventoryType.Inventory2,
-            InventoryType.Inventory3,
-            InventoryType.Inventory4,
-        };
-
         /// <summary>
         /// Finds a stack of <paramref name="itemId"/> in the player's bags, in bag order. With
         /// <paramref name="afterType"/> set, only slots after (afterType, afterSlot) are searched.
@@ -213,7 +205,7 @@ namespace AutomarketPro.Automation
         private unsafe (InventoryType type, int slot) FindStackOfItem(uint itemId, bool isHQ, InventoryType? afterType = null, int afterSlot = -1)
         {
             bool searching = afterType == null;
-            foreach (var type in PlayerInventories)
+            foreach (var type in GameInventory.PlayerBags)
             {
                 int startSlot = 0;
                 if (!searching)
@@ -491,13 +483,6 @@ namespace AutomarketPro.Automation
                 }
             });
         }
-
-        private static readonly InventoryType[] RetainerBags =
-        {
-            InventoryType.RetainerPage1, InventoryType.RetainerPage2, InventoryType.RetainerPage3,
-            InventoryType.RetainerPage4, InventoryType.RetainerPage5, InventoryType.RetainerPage6,
-            InventoryType.RetainerPage7,
-        };
 
         /// <summary>Counts empty slots across the given containers. Framework thread only.</summary>
         private unsafe int CountFreeSlots(InventoryType[] containers)

@@ -971,9 +971,7 @@ namespace AutomarketPro.UI
                     var itemsDict = new Dictionary<uint, IgnoreItemInfo>();
                     
                     // Scan all 4 inventory bags
-                    var bagTypes = new[] { InventoryType.Inventory1, InventoryType.Inventory2, InventoryType.Inventory3, InventoryType.Inventory4 };
-                    
-                    foreach (var bagType in bagTypes)
+                    foreach (var bagType in AutomarketPro.Automation.GameInventory.PlayerBags)
                     {
                         var container = inventoryManager->GetInventoryContainer(bagType);
                         if (container == null) continue;
@@ -1051,21 +1049,7 @@ namespace AutomarketPro.UI
                 // Trigger scan if needed (non-blocking)
                 if (shouldScan && !isScanning)
                 {
-                    // Run on framework thread to avoid race conditions
-                    _ = Task.Run(async () =>
-                    {
-                        await Plugin.Framework.RunOnFrameworkThread(() =>
-                        {
-                            try
-                            {
-                                ScanInventoryForIgnoreTab();
-                            }
-                            catch (Exception ex)
-                            {
-                                LogError("[AutoMarket] Error scanning inventory for Ignore tab", ex);
-                            }
-                        });
-                    });
+                    ScanInventoryForIgnoreTab(); // Draw runs on the framework thread
                 }
                 
                 // Manual refresh button
@@ -1074,21 +1058,7 @@ namespace AutomarketPro.UI
                     if (!isScanning)
                     {
                         LastIgnoreTabScan = DateTime.MinValue;
-                        // Run on framework thread to avoid race conditions
-                        _ = Task.Run(async () =>
-                        {
-                            await Plugin.Framework.RunOnFrameworkThread(() =>
-                            {
-                                try
-                                {
-                                    ScanInventoryForIgnoreTab();
-                                }
-                                catch (Exception ex)
-                                {
-                                    LogError("[AutoMarket] Error scanning inventory for Ignore tab", ex);
-                                }
-                            });
-                        });
+                        ScanInventoryForIgnoreTab();
                     }
                 }
                 

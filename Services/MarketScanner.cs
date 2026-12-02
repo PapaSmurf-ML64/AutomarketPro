@@ -260,15 +260,7 @@ namespace AutomarketPro.Services
             var config = Plugin.Configuration;
             var filterSettings = new ItemFilterSettings(config.SkipHQItems, config.SkipCollectables, config.SkipGear);
             
-            var inventoryTypes = new[]
-            {
-                InventoryType.Inventory1,
-                InventoryType.Inventory2,
-                InventoryType.Inventory3,
-                InventoryType.Inventory4
-            };
-            
-            foreach (var type in inventoryTypes)
+            foreach (var type in AutomarketPro.Automation.GameInventory.PlayerBags)
             {
                 var container = inventoryManager->GetInventoryContainer(type);
                 if (container == null) continue;
@@ -476,9 +468,24 @@ namespace AutomarketPro.Services
                             .First().pricePerUnit;
                     }
                 }
+                else if (data?.recentHistory?.Length > 0)
+                {
+                    // Nobody is selling it right now: the last sale is the best evidence of its value
+                    item.RecentSalePrice = (uint)data.recentHistory.OrderByDescending(h => h.timestamp).First().pricePerUnit;
+                    item.MarketPrice = item.RecentSalePrice;
+                    Log($"[AutoMarket] No listings for item {item.ItemId}; using last sale price {item.MarketPrice:N0} gil");
+                }
+                else if (item.VendorPrice > 0)
+                {
+                    // No listings and no sales history: price a little above vendor value
+                    item.MarketPrice = (uint)(item.VendorPrice * 1.5);
+                }
                 else
                 {
-                    item.MarketPrice = (uint)(item.VendorPrice * 1.5);
+                    // No listings, no history, no vendor value: nothing to base a price on
+                    Log($"[AutoMarket] No market data for item {item.ItemId}; skipping it");
+                    item.MarketPrice = 0;
+                    item.PriceFetchFailed = true;
                 }
                 
                 await Task.Delay(132, cancelToken);
