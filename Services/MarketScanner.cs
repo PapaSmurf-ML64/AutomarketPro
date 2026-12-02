@@ -442,7 +442,7 @@ namespace AutomarketPro.Services
                     if (outlierPct > 0 && sortedListings.Count >= 2)
                     {
                         uint secondLowest = (uint)sortedListings[1].pricePerUnit;
-                        if (lowestPrice * 100 < secondLowest * outlierPct)
+                        if (AutomarketPro.Core.PriceMath.IsOutlier(lowestPrice, secondLowest, outlierPct))
                         {
                             Log($"[AutoMarket] Ignoring outlier price {lowestPrice:N0} gil (below {outlierPct}% of next lowest {secondLowest:N0} gil); using {secondLowest:N0} gil");
                             lowestPrice = secondLowest;
@@ -525,7 +525,7 @@ namespace AutomarketPro.Services
 
                 var cachedProfitMargin = (int)item.ListingPrice - (int)item.VendorPrice;
                 item.ProfitPerItem = cachedProfitMargin;
-                item.TotalProfit = cachedProfitMargin * item.Quantity;
+                item.TotalProfit = (long)cachedProfitMargin * item.Quantity;
                 item.IsProfitable = item.TotalProfit > config.MinProfitThreshold;
                 return;
             }
@@ -559,7 +559,7 @@ namespace AutomarketPro.Services
             var profitMargin = (int)expectedSalePrice - (int)item.VendorPrice;
             
             item.ProfitPerItem = profitMargin;
-            item.TotalProfit = profitMargin * item.Quantity;
+            item.TotalProfit = (long)profitMargin * item.Quantity;
             item.IsProfitable = item.TotalProfit > config.MinProfitThreshold;
         }
         

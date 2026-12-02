@@ -1249,7 +1249,7 @@ namespace AutomarketPro.Automation
             if (outlierPct > 0 && parsedPrices.Count >= 2)
             {
                 uint secondLowest = parsedPrices[1];
-                if (lowestPrice * 100 < secondLowest * outlierPct)
+                if (AutomarketPro.Core.PriceMath.IsOutlier(lowestPrice, secondLowest, outlierPct))
                 {
                     Log?.Invoke($"[AutoMarket] Ignoring outlier lowest price {lowestPrice:N0} gil (below {outlierPct}% of next lowest {secondLowest:N0} gil); using {secondLowest:N0} gil");
                     lowestPrice = secondLowest;
